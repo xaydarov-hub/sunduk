@@ -1,15 +1,18 @@
 'use client';
 
 import { useStore } from '@/lib/store';
+import { useT } from '@/lib/hooks';
 import { formatNumber } from '@/lib/utils';
+import { promoPriceOf } from '@/lib/pricing';
 
-/** Mahsulot narxi: yangi (aksiya) narx katta, eski narx o'chirilib kichik ko'rsatiladi. */
-export function ProductPrice({ product, className = '' }: { product: { salePrice: number; oldPrice?: number }; className?: string }) {
-  const old = product.oldPrice && product.oldPrice > product.salePrice ? product.oldPrice : 0;
+/** Mahsulot narxi: ASL narx katta; aksiya narxi (bo'lsa) pastida kichik yashil — kassir "Aksiya" ni bossa shu narxda hisoblanadi. */
+export function ProductPrice({ product, className = '' }: { product: { salePrice: number; promoPrice?: number }; className?: string }) {
+  const t = useT();
+  const promo = promoPriceOf(product);
   return (
     <span className={`inline-flex flex-col leading-tight ${className}`}>
       <Price amount={product.salePrice} />
-      {old > 0 && <span className="text-xs font-normal text-zinc-500 line-through">{formatNumber(old)}</span>}
+      {promo > 0 && <span className="text-xs font-normal text-green-400">{t('aksiya', 'акция')}: {formatNumber(promo)}</span>}
     </span>
   );
 }

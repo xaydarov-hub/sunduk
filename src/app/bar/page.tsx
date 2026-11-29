@@ -10,6 +10,8 @@ import { useT } from '@/lib/hooks';
 import { MoneyInput } from '@/components/ui/MoneyInput';
 import { ProductPrice } from '@/components/ui/Price';
 import { CustomItemDialog, CustomItemValue } from '@/components/shared/CustomItemDialog';
+import { PromoButton } from '@/components/shared/BillSummary';
+import { promoPriceOf } from '@/lib/pricing';
 import { useDevicePrefs } from '@/lib/devicePrefs';
 import { ReceiptModal } from '@/components/receipt/ReceiptModal';
 import { PaymentMethod } from '@/types';
@@ -25,6 +27,8 @@ export default function BarPosPage() {
   const [category, setCategory] = useState('all');
   const [search, setSearch] = useState('');
   const [cart, setCart] = useState<Record<string, number>>({});
+  /** Qator oldidagi "Aksiya" bosilgan mahsulotlar: aksiya narxida sotiladi. */
+  const [promoOn, setPromoOn] = useState<Record<string, boolean>>({});
   const [method, setMethod] = useState<PaymentMethod>('cash');
   const [tendered, setTendered] = useState(0);
   const [receipt, setReceipt] = useState<ReceiptData | null>(null);
@@ -41,7 +45,8 @@ export default function BarPosPage() {
   }, [products, category, search]);
 
   const items = products.filter(p => cart[p.id] > 0).map(p => ({ product: p, quantity: cart[p.id] }));
-  const total = items.reduce((sum, i) => sum + i.quantity * i.product.salePrice, 0) + customItems.reduce((sum, c) => sum + c.quantity * c.price, 0);
+  const unitOf = (p: { salePrice: number; promoPrice?: number; id: string }) => (promoOn[p.id] && promoPriceOf(p) ? promoPriceOf(p) : p.salePrice);
+  const total = items.reduce((sum, i) => sum + i.quantity * unitOf(i.product), 0) + customItems.reduce((sum, c) => sum + c.quantity * c.price, 0);
   const count = items.reduce((sum, i) => sum + i.quantity, 0) + customItems.reduce((sum, c) => sum + c.quantity, 0);
   const hasCart = items.length > 0 || customItems.length > 0;
   const bonusAmount = bonus ? Math.min(bonus.amount, total) : 0;
@@ -92,7 +97,7 @@ export default function BarPosPage() {
       redemptionId = redeemed.id;
     }
     const result = await checkoutBarSale({
-      items: items.map(i => ({ productId: i.product.id, quantity: i.quantity })),
+      items: items.map(i => ({ productId: i.product.id, quantity: i.quantity, promo: !!promoOn[i.product.id] && promoPriceOf(i.product) > 0 })),
       custom: customItems.map(({ name, price, quantity }) => ({ name, price, quantity })),
       method,
       bonus: redemptionId ? { redemptionId, amount: bonusAmount } : undefined,
@@ -108,6 +113,7 @@ export default function BarPosPage() {
     const data = buildBarReceipt({ order: result.order, payment: result.payment, payments: result.payments, settings: state.settings, users: state.users, lang: state.language });
     setReceipt({ ...data, change: change > 0 ? change : undefined });
     setCart({});
+    setPromoOn({});
     setCustomItems([]);
     setBonus(null);
     setTendered(0);
@@ -167,15 +173,18 @@ export default function BarPosPage() {
         <div className="max-h-[40vh] space-y-2 overflow-y-auto p-3">
           {items.map(({ product, quantity }) => (
             <div key={product.id} className="rounded-lg bg-white/[.03] p-3">
-              <div className="text-sm font-medium">{nameOf(product)}</div>
+              <div className="flex items-start justify-between gap-2">
+                <div className="text-sm font-medium">{nameOf(product)}</div>
+                {promoPriceOf(product) > 0 && <PromoButton on={!!promoOn[product.id]} saving={(product.salePrice - promoPriceOf(product)) * quantity} onClick={() => setPromoOn(prev => ({ ...prev, [product.id]: !prev[product.id] }))} />}
+              </div>
               <div className="mt-2 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <button onClick={() => change_(product.id, -1)} className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/10"><Minus className="h-4 w-4" /></button>
                   <span className="w-6 text-center font-bold tabular-nums">{quantity}</span>
                   <button onClick={() => change_(product.id, 1)} className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/10"><Plus className="h-4 w-4" /></button>
                 </div>
-                <span className="text-sm font-semibold text-gold-400">{formatCurrency(quantity * product.salePrice)}</span>
-                <button onClick={() => setCart(prev => { const copy = { ...prev }; delete copy[product.id]; return copy; })} aria-label="Remove"><Trash2 className="h-4 w-4 text-zinc-500 hover:text-red-400" /></button>
+                <span className="text-sm font-semibold text-gold-400">{promoOn[product.id] && promoPriceOf(product) ? <s className="mr-1.5 text-xs font-normal text-zinc-500">{formatCurrency(quantity * product.salePrice)}</s> : null}{formatCurrency(quantity * unitOf(product))}</span>
+                <button onClick={() => { setCart(prev => { const copy = { ...prev }; delete copy[product.id]; return copy; }); setPromoOn(prev => { const copy = { ...prev }; delete copy[product.id]; return copy; }); }} aria-label="Remove"><Trash2 className="h-4 w-4 text-zinc-500 hover:text-red-400" /></button>
               </div>
             </div>
           ))}

@@ -19,11 +19,12 @@ import { getTimeAgo } from '@/lib/utils';
 import { UserRole } from '@/types';
 import { Modal } from '@/components/ui/Modal';
 
-interface NavItem { href: string; uz: string; ru: string; icon: LucideIcon; also?: string[] }
+interface NavItem { href: string; uz: string; ru: string; icon: LucideIcon; also?: string[]; /** Telefondagi pastki menyu uchun qisqa nom */ shortUz?: string; shortRu?: string }
 
 const adminNav: NavItem[] = [
   { href: '/admin', uz: 'Boshqaruv', ru: 'Панель', icon: LayoutDashboard },
-  { href: '/admin/rooms', uz: 'Xonalar', ru: 'Комнаты', icon: DoorOpen },
+  { href: '/admin/floor', uz: 'Zal: zakaz va chek', ru: 'Зал: заказы и чек', icon: UtensilsCrossed, also: ['/admin/floor'] },
+  { href: '/admin/rooms', uz: 'Xonalar (narxlar)', ru: 'Комнаты (тарифы)', icon: DoorOpen },
   { href: '/admin/orders', uz: 'Buyurtmalar', ru: 'Заказы', icon: ShoppingCart },
   { href: '/admin/cashier', uz: 'Kassa', ru: 'Касса', icon: WalletCards },
   { href: '/admin/bookings', uz: 'Bronlar', ru: 'Брони', icon: CalendarDays },
@@ -40,11 +41,12 @@ const adminNav: NavItem[] = [
 ];
 
 const barNav: NavItem[] = [
-  { href: '/bar', uz: 'Yangi savdo', ru: 'Новая продажа', icon: ShoppingCart },
-  { href: '/bar/orders', uz: 'Buyurtmalar', ru: 'Заказы', icon: UtensilsCrossed },
-  { href: '/bar/payments', uz: 'To‘lovlar', ru: 'Платежи', icon: WalletCards },
+  { href: '/bar/rooms', uz: 'Xonalar', ru: 'Комнаты', icon: DoorOpen, also: ['/bar/rooms'] },
+  { href: '/bar', uz: 'Yangi savdo', ru: 'Новая продажа', icon: ShoppingCart, shortUz: 'Savdo', shortRu: 'Продажа' },
+  { href: '/bar/orders', uz: 'Buyurtmalar', ru: 'Заказы', icon: UtensilsCrossed, shortUz: 'Zakaz', shortRu: 'Заказы' },
+  { href: '/bar/payments', uz: 'To‘lovlar', ru: 'Платежи', icon: WalletCards, shortUz: 'To‘lov', shortRu: 'Оплата' },
   { href: '/bar/receipts', uz: 'Cheklar', ru: 'Чеки', icon: Receipt },
-  { href: '/bar/report', uz: 'Hisobot', ru: 'Отчёт', icon: BarChart3 },
+  { href: '/bar/report', uz: 'Hisobot', ru: 'Отчёт', icon: BarChart3, shortUz: 'Hisobot', shortRu: 'Отчёт' },
   { href: '/bar/history', uz: 'Tarix', ru: 'История', icon: History },
 ];
 
@@ -128,6 +130,7 @@ export function DashboardShell({ children, role }: { children: ReactNode; role: 
     (item.also || []).some(prefix => pathname.startsWith(prefix)) ||
     (!roots.includes(item.href) && pathname.startsWith(item.href));
   const label = (item: NavItem) => (language === 'uz' ? item.uz : item.ru);
+  const shortLabel = (item: NavItem) => (language === 'uz' ? (item.shortUz ?? item.uz) : (item.shortRu ?? item.ru));
   const bottomNav = role !== 'admin';
 
   const navContent = (
@@ -222,7 +225,7 @@ export function DashboardShell({ children, role }: { children: ReactNode; role: 
             const active = isActive(item);
             return (
               <Link key={item.href} href={item.href} className={`flex min-h-16 flex-col items-center justify-center gap-1 px-1 text-[11px] font-medium ${active ? 'text-gold-400' : 'text-zinc-500'}`}>
-                <Icon className="h-5 w-5" />{label(item)}
+                <Icon className="h-5 w-5" /><span className="max-w-full truncate">{shortLabel(item)}</span>
               </Link>
             );
           })}

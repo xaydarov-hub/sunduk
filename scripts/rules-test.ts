@@ -88,45 +88,90 @@ async function main() {
   check('media o‘qiy oladi, qo‘lda yarata olmaydi', (await allowed(() => getDoc(doc(db, 'loyaltyMedia', 'm1')))) && !(await allowed(() => setDoc(doc(db, 'loyaltyMedia', 'm2'), { type: 'photo', fileId: 'x' }))));
   void uids;
 
-  // ---------------------------------------------------------------- menyudan tashqari pozitsiya ("=" tugmasi)
-  await admin.collection('sessions').doc('S-ACT').set({ id: 'S-ACT', status: 'active', bookedHours: 2, itemsTotal: 100000, paidTotal: 0, discount: 0, roomId: 'r1', roomNumber: 'VIP 01', waiterId: uids.waiter });
-  await admin.collection('sessions').doc('S-PAID').set({ id: 'S-PAID', status: 'paid', bookedHours: 2, itemsTotal: 50000, paidTotal: 50000, discount: 0, roomId: 'r1', roomNumber: 'VIP 01', waiterId: uids.waiter });
-  const customOrder = (id: string, over: Record<string, unknown> = {}, itemOver: Record<string, unknown> = {}) => ({
-    id, orderNumber: id, source: 'room', sessionId: 'S-ACT', roomId: 'r1', roomNumber: 'VIP 01', barStaffId: auth.currentUser!.uid, barStaffName: 'x',
-    items: [{ id: 'i1', productId: 'custom:i1', productName: 'Jarima', productNameRu: 'Jarima', quantity: 1, unitPrice: 50000, totalPrice: 50000, custom: true, ...itemOver }],
-    totalAmount: 50000, status: 'served', customOnly: true, inventoryDeducted: false, createdAt: now, updatedAt: now, servedAt: now, ...over,
+  // ---------------------------------------------------------------- xona, buyurtma, aksiya (kassir / ofitsiant / admin)
+  await admin.collection('rooms').doc('R1').set({ id: 'R1', number: 'VIP 01', name: 'A', capacity: 6, hourlyPrice: 150000, promoHourlyPrice: 120000, status: 'available', isActive: true });
+  await admin.collection('rooms').doc('R2').set({ id: 'R2', number: 'VIP 02', name: 'B', capacity: 6, hourlyPrice: 100000, status: 'available', isActive: true });
+  await admin.collection('rooms').doc('R3').set({ id: 'R3', number: 'VIP 03', name: 'C', capacity: 6, hourlyPrice: 100000, status: 'available', isActive: true });
+  await admin.collection('rooms').doc('R4').set({ id: 'R4', number: 'VIP 04', name: 'D', capacity: 6, hourlyPrice: 100000, status: 'available', isActive: true });
+  await admin.collection('sessions').doc('S-ACT').set({ id: 'S-ACT', status: 'active', bookedHours: 2, itemsTotal: 100000, paidTotal: 0, discount: 0, roomId: 'R2', roomNumber: 'VIP 02', waiterId: uids.waiter, hourlyPriceSnapshot: 100000 });
+  await admin.collection('sessions').doc('S-PAID').set({ id: 'S-PAID', status: 'paid', bookedHours: 2, itemsTotal: 50000, paidTotal: 50000, discount: 0, roomId: 'R2', roomNumber: 'VIP 02', waiterId: uids.waiter, hourlyPriceSnapshot: 100000 });
+  await admin.collection('sessions').doc('S-PROMO').set({ id: 'S-PROMO', status: 'active', bookedHours: 0, openEnded: true, itemsTotal: 0, paidTotal: 0, discount: 0, roomId: 'R1', roomNumber: 'VIP 01', waiterId: uids.waiter, hourlyPriceSnapshot: 150000 });
+
+  const sessionDoc = (id: string, roomId: string, over: Record<string, unknown> = {}) => ({
+    id, roomId, roomNumber: roomId, roomName: roomId, waiterId: auth.currentUser!.uid, waiterName: 'x', billType: 'combined', startTime: now,
+    bookedHours: 2, hourlyPriceSnapshot: roomId === 'R1' ? 150000 : 100000, itemsTotal: 0, paidTotal: 0, status: 'active', ...over,
   });
-  /** Tranzaksiya kabi: custom buyurtma + sessiya itemsTotal ni oshirish. */
-  const addCustom = async (id: string, itemsTotal: number, over: Record<string, unknown> = {}, itemOver: Record<string, unknown> = {}, sessionId = 'S-ACT') => {
+  /** Xonani ochish — tranzaksiya kabi: sessiya + xona holati. */
+  const openRoom = async (id: string, roomId: string, over: Record<string, unknown> = {}) => {
     const batch = writeBatch(db);
-    batch.set(doc(db, 'orders', id), customOrder(id, { sessionId, ...over }, itemOver));
+    batch.set(doc(db, 'sessions', id), sessionDoc(id, roomId, over));
+    batch.update(doc(db, 'rooms', roomId), { status: 'occupied', currentSessionId: id });
+    await batch.commit();
+  };
+  const roomOrder = (id: string, over: Record<string, unknown> = {}) => ({
+    id, orderNumber: id, source: 'room', sessionId: 'S-ACT', roomId: 'R2', roomNumber: 'VIP 02', barStaffId: auth.currentUser!.uid, barStaffName: 'x',
+    items: [{ id: 'i1', productId: 'prod-1', productName: 'Fanta', productNameRu: 'Fanta', quantity: 2, unitPrice: 25000, totalPrice: 50000, promoUnitPrice: 20000 }],
+    totalAmount: 50000, status: 'served', inventoryDeducted: true, createdAt: now, updatedAt: now, servedAt: now, ...over,
+  });
+  const clean = <T extends Record<string, unknown>>(value: T): T => Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
+  /** Kassir/admin buyurtmasi + sessiya summasini oshirish. */
+  const addOrder = async (id: string, itemsTotal: number, over: Record<string, unknown> = {}, sessionId = 'S-ACT') => {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'orders', id), clean(roomOrder(id, { sessionId, ...over })));
     batch.update(doc(db, 'sessions', sessionId), { itemsTotal });
     await batch.commit();
   };
 
-  console.log('\n[menyudan tashqari pozitsiya — kassir]');
+  console.log('\n[kassir: xona ochish]');
   await as('bar');
-  check('custom buyurtma + itemsTotal oshirish ruxsat', await allowed(() => addCustom('CU1', 150000)));
-  check('itemsTotal ni kamaytira olmaydi', !(await allowed(() => updateDoc(doc(db, 'sessions', 'S-ACT'), { itemsTotal: 10 }))));
-  check('customOnly bo‘lmagan xona buyurtmasini yarata olmaydi', !(await allowed(() => addCustom('CU2', 200000, { customOnly: false }))));
-  check('pozitsiya custom bo‘lmasa rad etiladi', !(await allowed(() => addCustom('CU3', 200000, {}, { custom: false }))));
-  check('productId “custom:” bilan boshlanmasa rad etiladi', !(await allowed(() => addCustom('CU4', 200000, {}, { productId: 'prod-1' }))));
-  check('narx 0 bo‘lsa rad etiladi', !(await allowed(() => addCustom('CU5', 200000, {}, { totalPrice: 0 }))));
-  check('boshqa kassir nomidan yarata olmaydi', !(await allowed(() => addCustom('CU6', 200000, { barStaffId: uids.admin }))));
-  check('“new” holatda yarata olmaydi', !(await allowed(() => addCustom('CU7', 200000, { status: 'new' }))));
-  check('ikkita pozitsiyali custom rad etiladi', !(await allowed(() => addCustom('CU8', 200000, { items: [customOrder('x').items[0], customOrder('y').items[0]] }))));
-  check('to‘langan sessiyaga qo‘sha olmaydi', !(await allowed(() => addCustom('CU9', 90000, {}, {}, 'S-PAID'))));
-  check('bar savdosi (oddiy) yaratish hali ham ishlaydi', await allowed(() => setDoc(doc(db, 'orders', 'BAR1'), { id: 'BAR1', source: 'bar', status: 'served', barStaffId: auth.currentUser!.uid, items: [{ id: 'i', productId: 'prod-1', productName: 'x', productNameRu: 'x', quantity: 1, unitPrice: 1000, totalPrice: 1000 }], totalAmount: 1000, createdAt: now, updatedAt: now })));
+  check('ochiq vaqtli xonani ochadi (aksiya narxi xonadagiga teng)', await allowed(() => openRoom('K-OPEN1', 'R1', { openEnded: true, bookedHours: 0, promoHourlyPriceSnapshot: 120000 })));
+  check('soatbay xonani ochadi', await allowed(() => openRoom('K-FIX1', 'R3', { bookedHours: 3 })));
+  check('narxni o‘zgartirib ocholmaydi', !(await allowed(() => openRoom('K-BAD1', 'R4', { hourlyPriceSnapshot: 1 }))));
+  check('soxta aksiya narxi bilan ocholmaydi', !(await allowed(() => openRoom('K-BAD2', 'R4', { promoHourlyPriceSnapshot: 1000 }))));
+  check('ochiq vaqt bayrog‘i yo‘q, soat 0 — rad', !(await allowed(() => openRoom('K-BAD3', 'R4', { bookedHours: 0 }))));
+  check('ochiq vaqt, lekin soat 3 — rad', !(await allowed(() => openRoom('K-BAD4', 'R4', { openEnded: true, bookedHours: 3 }))));
+  check('boshqa nomidan (waiterId) ocholmaydi', !(await allowed(() => openRoom('K-BAD5', 'R4', { waiterId: uids.admin }))));
+  check('oldindan aksiya yoqilgan holda ocholmaydi', !(await allowed(() => openRoom('K-BAD6', 'R4', { roomPromo: true }))));
+  check('soat 25 bilan ocholmaydi', !(await allowed(() => openRoom('K-BAD7', 'R4', { bookedHours: 25 }))));
 
-  console.log('\n[menyudan tashqari pozitsiya — ofitsiant]');
+  console.log('\n[kassir: zakaz berish, soat qo‘shish]');
+  check('xona zakazi (darhol yetkazilgan) + summani oshirish', await allowed(() => addOrder('KO1', 150000)));
+  check('menyudan tashqari (custom) pozitsiya ham shu yo‘l bilan', await allowed(() => addOrder('KO-CUSTOM', 200000, { customOnly: true, items: [{ id: 'c1', productId: 'custom:c1', productName: 'Jarima', productNameRu: 'Jarima', quantity: 1, unitPrice: 50000, totalPrice: 50000, custom: true }] })));
+  check('“new” holatdagi zakazni yarata olmaydi', !(await allowed(() => addOrder('KO2', 250000, { status: 'new' }))));
+  check('boshqa kassir nomidan (barStaffId) yarata olmaydi', !(await allowed(() => addOrder('KO3', 250000, { barStaffId: uids.admin }))));
+  check('bo‘sh zakaz (pozitsiyasiz) rad', !(await allowed(() => addOrder('KO4', 250000, { items: [] }))));
+  check('to‘langan sessiyaga zakaz qo‘sha olmaydi', !(await allowed(() => addOrder('KO5', 90000, {}, 'S-PAID'))));
+  check('summani kamaytira olmaydi', !(await allowed(() => updateDoc(doc(db, 'sessions', 'S-ACT'), { itemsTotal: 10 }))));
+  check('+1 soat qo‘sha oladi (2 → 3)', await allowed(() => updateDoc(doc(db, 'sessions', 'S-ACT'), { bookedHours: 3 })));
+  check('soatni kamaytira olmaydi', !(await allowed(() => updateDoc(doc(db, 'sessions', 'S-ACT'), { bookedHours: 1 }))));
+  check('soatni 24 dan oshira olmaydi', !(await allowed(() => updateDoc(doc(db, 'sessions', 'S-ACT'), { bookedHours: 25 }))));
+  check('xona narxini (snapshot) o‘zgartira olmaydi', !(await allowed(() => updateDoc(doc(db, 'sessions', 'S-ACT'), { hourlyPriceSnapshot: 1 }))));
+  check('oddiy bar savdosi hali ham ishlaydi', await allowed(() => setDoc(doc(db, 'orders', 'BAR1'), { id: 'BAR1', source: 'bar', status: 'served', barStaffId: auth.currentUser!.uid, items: [{ id: 'i', productId: 'prod-1', productName: 'x', productNameRu: 'x', quantity: 1, unitPrice: 1000, totalPrice: 1000 }], totalAmount: 1000, createdAt: now, updatedAt: now })));
+
+  console.log('\n[kassir: chek chiqarishda "Aksiya"]');
+  check('mahsulotga aksiya belgilaydi', await allowed(() => updateDoc(doc(db, 'sessions', 'S-ACT'), { promoProductIds: ['prod-1'] })));
+  check('aksiyani qaytarib oladi', await allowed(() => updateDoc(doc(db, 'sessions', 'S-ACT'), { promoProductIds: [] })));
+  check('xonaga aksiya (aksiya narxi xonada bor): snapshot to‘g‘ri bo‘lsa', await allowed(() => updateDoc(doc(db, 'sessions', 'S-PROMO'), { roomPromo: true, promoHourlyPriceSnapshot: 120000 })));
+  check('soxta aksiya snapshot (1 000) — rad', !(await allowed(() => updateDoc(doc(db, 'sessions', 'S-PROMO'), { promoHourlyPriceSnapshot: 1000 }))));
+  check('xonada aksiya narxi bo‘lmasa snapshot qo‘ya olmaydi', !(await allowed(() => updateDoc(doc(db, 'sessions', 'S-ACT'), { roomPromo: true, promoHourlyPriceSnapshot: 50000 }))));
+  check('aksiyani o‘chiradi', await allowed(() => updateDoc(doc(db, 'sessions', 'S-PROMO'), { roomPromo: false })));
+
+  console.log('\n[ofitsiant]');
   await as('waiter');
-  check('custom buyurtma yarata olmaydi', !(await allowed(() => addCustom('CW1', 250000, { barStaffId: auth.currentUser!.uid }))));
-  check('custom buyurtmani o‘qiy oladi', await allowed(() => getDoc(doc(db, 'orders', 'CU1'))));
-  check('itemsTotal ni oshira oladi (oddiy buyurtma) va custom-sessiya summasini kamaytira olmaydi', await allowed(() => updateDoc(doc(db, 'sessions', 'S-ACT'), { itemsTotal: 160000 })) && !(await allowed(() => updateDoc(doc(db, 'sessions', 'S-ACT'), { itemsTotal: 1 }))));
+  check('xonani ochadi (soatbay)', await allowed(() => openRoom('W-FIX1', 'R4', { bookedHours: 2 })));
+  check('ochiq vaqtli xonani ham ochadi', await allowed(async () => { await admin.collection('rooms').doc('R4').update({ status: 'available', currentSessionId: null }); await openRoom('W-OPEN1', 'R4', { openEnded: true, bookedHours: 0 }); }));
+  check('o‘z buyurtmasini “new” holatda yaratadi', await allowed(() => addOrder('WO1', 210000, { status: 'new', barStaffId: undefined, waiterId: auth.currentUser!.uid, servedAt: undefined })));
+  check('darhol “yetkazilgan” zakaz yarata olmaydi', !(await allowed(() => addOrder('WO2', 220000, { status: 'served', waiterId: auth.currentUser!.uid, barStaffId: auth.currentUser!.uid }))));
+  check('aksiya belgilay olmaydi (mahsulot)', !(await allowed(() => updateDoc(doc(db, 'sessions', 'S-ACT'), { promoProductIds: ['prod-1'] }))));
+  check('aksiya belgilay olmaydi (xona)', !(await allowed(() => updateDoc(doc(db, 'sessions', 'S-PROMO'), { roomPromo: true }))));
+  check('soat qo‘sha oladi (faqat ko‘paytiradi)', (await allowed(() => updateDoc(doc(db, 'sessions', 'S-ACT'), { bookedHours: 4 }))) && !(await allowed(() => updateDoc(doc(db, 'sessions', 'S-ACT'), { bookedHours: 1 }))));
+  check('zakazlarni o‘qiy oladi', await allowed(() => getDoc(doc(db, 'orders', 'KO1'))));
 
-  console.log('\n[menyudan tashqari pozitsiya — admin]');
+  console.log('\n[admin]');
   await as('admin');
-  check('custom buyurtma yarata oladi', await allowed(() => addCustom('CA1', 210000, { barStaffId: auth.currentUser!.uid })));
+  check('zakaz yarata oladi (yetkazilgan)', await allowed(() => addOrder('AO1', 260000, { barStaffId: auth.currentUser!.uid })));
+  check('aksiya belgilay oladi', await allowed(() => updateDoc(doc(db, 'sessions', 'S-ACT'), { promoProductIds: ['prod-1'], roomPromo: false })));
+  check('xonani ocha oladi', await allowed(async () => { await admin.collection('rooms').doc('R3').update({ status: 'available', currentSessionId: null }); await openRoom('A-OPEN1', 'R3', { openEnded: true, bookedHours: 0 }); }));
 
   console.log(`\n=== Qoidalar natijasi: ${passed} o‘tdi, ${failed} muvaffaqiyatsiz ===`);
   process.exit(failed ? 1 : 0);

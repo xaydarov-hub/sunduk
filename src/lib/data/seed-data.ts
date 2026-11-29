@@ -13,6 +13,8 @@ export const DEFAULT_SETTINGS: Settings = {
   taxRate: 0,
   serviceRate: 0,
   serviceBase: 'all',
+  openStepMinutes: 1,
+  openMinMinutes: 0,
   receiptFooter: 'Tashrifingiz uchun rahmat!\nYana kutib qolamiz',
   defaultLanguage: 'uz',
   cleaningDuration: 30,

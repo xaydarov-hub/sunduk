@@ -15,7 +15,7 @@ import { roomStatusLabel, roomStatusTone } from '@/lib/labels';
 import { useNow, useT } from '@/lib/hooks';
 import { Room, RoomStatus } from '@/types';
 
-interface RoomDraft { name: string; capacity: number; hourlyPrice: number }
+interface RoomDraft { name: string; capacity: number; hourlyPrice: number; promoHourlyPrice: number }
 
 export default function AdminRoomsPage() {
   const t = useT();
@@ -34,16 +34,17 @@ export default function AdminRoomsPage() {
     return result;
   };
 
-  const draftOf = (room: Room): RoomDraft => ({ name: room.name, capacity: room.capacity, hourlyPrice: room.hourlyPrice, ...drafts[room.id] });
+  const draftOf = (room: Room): RoomDraft => ({ name: room.name, capacity: room.capacity, hourlyPrice: room.hourlyPrice, promoHourlyPrice: room.promoHourlyPrice ?? 0, ...drafts[room.id] });
   const isDirty = (room: Room) => {
     const d = drafts[room.id];
-    return !!d && (d.name !== undefined && d.name !== room.name || d.capacity !== undefined && d.capacity !== room.capacity || d.hourlyPrice !== undefined && d.hourlyPrice !== room.hourlyPrice);
+    return !!d && (d.name !== undefined && d.name !== room.name || d.capacity !== undefined && d.capacity !== room.capacity || d.hourlyPrice !== undefined && d.hourlyPrice !== room.hourlyPrice || d.promoHourlyPrice !== undefined && d.promoHourlyPrice !== (room.promoHourlyPrice ?? 0));
   };
   const patchDraft = (roomId: string, patch: Partial<RoomDraft>) => setDrafts(current => ({ ...current, [roomId]: { ...current[roomId], ...patch } }));
   const saveRoom = async (room: Room) => {
     const d = draftOf(room);
     if (!d.name.trim() || d.hourlyPrice <= 0 || d.capacity < 1) { addToast({ type: 'error', title: t('Nom, sig‘im va narxni to‘ldiring', 'Заполните название, вместимость и цену'), message: '' }); return; }
-    const result = await report(updateRoom(room.id, { name: d.name.trim(), capacity: d.capacity, hourlyPrice: d.hourlyPrice }), t('Xona yangilandi', 'Комната обновлена'));
+    if (d.promoHourlyPrice > 0 && d.promoHourlyPrice >= d.hourlyPrice) { addToast({ type: 'error', title: t('Aksiya narxi asl narxdan kichik bo‘lishi kerak (yo‘q bo‘lsa — bo‘sh qoldiring)', 'Акционная цена должна быть ниже обычной (если нет — оставьте пустой)'), message: '' }); return; }
+    const result = await report(updateRoom(room.id, { name: d.name.trim(), capacity: d.capacity, hourlyPrice: d.hourlyPrice, promoHourlyPrice: d.promoHourlyPrice > 0 ? d.promoHourlyPrice : 0 }), t('Xona yangilandi', 'Комната обновлена'));
     if (result.ok) setDrafts(current => { const copy = { ...current }; delete copy[room.id]; return copy; });
   };
 
@@ -103,7 +104,7 @@ export default function AdminRoomsPage() {
       {tab === 'tariffs' && (
         <>
           <p className="text-sm text-zinc-500">
-            {t('Soatlik narxni admin belgilaydi. Ofitsiant xonani ochganda soat sonini tanlaydi:', 'Почасовой тариф задаёт админ. Официант при открытии выбирает число часов:')}{' '}
+            {t('Soatlik narxni admin belgilaydi. Xona ochilganda “Ochiq vaqt” (narx o‘tirgan vaqtga qarab o‘sadi) yoki aniq soat tanlanadi:', 'Почасовой тариф задаёт админ. При открытии комнаты выбирают «Открытое время» (цена растёт по времени) или конкретные часы:')}{' '}
             <b className="text-zinc-300">{settings.durationOptions.join(', ')} {t('soat', 'ч')}</b> — <Link href="/admin/settings" className="text-gold-400 hover:underline">{t('o‘zgartirish', 'изменить')}</Link>
           </p>
           <div className="grid gap-4 lg:grid-cols-2">
@@ -138,6 +139,11 @@ export default function AdminRoomsPage() {
                   <label className="block text-xs text-zinc-500">
                     {t('1 soat narxi (so‘m)', 'Цена за 1 час (сум)')}
                     <MoneyInput className="mt-1 !text-lg" value={d.hourlyPrice} onChange={value => patchDraft(room.id, { hourlyPrice: value })} />
+                  </label>
+                  <label className="block text-xs text-zinc-500">
+                    {t('Aksiya narxi, 1 soat (ixtiyoriy)', 'Акционная цена за 1 час (необязательно)')}
+                    <MoneyInput className="mt-1 !text-lg" value={d.promoHourlyPrice} onChange={value => patchDraft(room.id, { promoHourlyPrice: value })} placeholder="0" />
+                    <span className="mt-1 block text-[11px] text-zinc-600">{t('Doimiy emas: kassir chekda xona qatori oldidagi “Aksiya” ni bossa — shu narxda hisoblanadi.', 'Не постоянная: если кассир нажмёт «Акция» у строки комнаты — посчитается по этой цене.')}</span>
                   </label>
 
                   <div className="flex flex-wrap gap-1.5">

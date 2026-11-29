@@ -34,6 +34,7 @@ export default function ReportsPage() {
     const roomRevenue = paid.reduce((sum, s) => sum + (s.finalBill?.roomAmount || 0), 0);
     const itemsRevenue = paid.reduce((sum, s) => sum + (s.finalBill?.barAmount || 0), 0) + pays.filter(p => p.type === 'bar').reduce((sum, p) => sum + p.amount, 0);
     const serviceRevenue = paid.reduce((sum, s) => sum + (s.finalBill?.service || 0), 0);
+    const promoTotal = paid.reduce((sum, s) => sum + (s.finalBill?.promo || 0), 0);
 
     // Top mahsulotlar
     const sold = new Map<string, { name: string; nameRu: string; quantity: number; amount: number }>();
@@ -53,7 +54,7 @@ export default function ReportsPage() {
     const cancelledSessions = sessions.filter(s => s.status === 'cancelled' && inRange(s.cancelledAt || s.startTime));
 
     const days = range === 'today' ? 1 : Number(range);
-    return { pays, income, spent, byMethod, roomRevenue, itemsRevenue, serviceRevenue, top, cancelledOrders, voidedItems, cancelledSessions, chart: generateDailyChartData(pays, days), count: pays.length };
+    return { pays, income, spent, byMethod, roomRevenue, itemsRevenue, serviceRevenue, promoTotal, top, cancelledOrders, voidedItems, cancelledSessions, chart: generateDailyChartData(pays, days), count: pays.length };
   }, [payments, expenses, orders, sessions, range]);
 
   const exportCsv = () => {
@@ -109,6 +110,7 @@ export default function ReportsPage() {
           <div className="flex justify-between rounded-lg bg-white/[.03] p-3 text-sm"><span>{t('Xona ijarasi', 'Аренда комнат')}</span><b>{formatCurrency(report.roomRevenue)}</b></div>
           <div className="flex justify-between rounded-lg bg-white/[.03] p-3 text-sm"><span>{t('Taom va ichimliklar', 'Блюда и напитки')}</span><b>{formatCurrency(report.itemsRevenue)}</b></div>
           {report.serviceRevenue > 0 && <div className="flex justify-between rounded-lg bg-white/[.03] p-3 text-sm"><span>{t('Xizmat haqi', 'Обслуживание')}</span><b>{formatCurrency(report.serviceRevenue)}</b></div>}
+          {report.promoTotal > 0 && <div className="flex justify-between rounded-lg bg-white/[.03] p-3 text-sm text-green-400"><span>{t('Aksiya chegirmalari', 'Скидки по акции')}</span><b>-{formatCurrency(report.promoTotal)}</b></div>}
         </section>
       </div>
 

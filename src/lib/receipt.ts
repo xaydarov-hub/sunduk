@@ -7,10 +7,12 @@ import { claimLink } from '@/lib/loyalty/shared';
 export interface ReceiptLine {
   name: string;
   quantity: number;
+  /** ASL birlik narxi — chekda asosiy narx shu. */
   unitPrice: number;
+  /** ASL narxdagi qator summasi. */
   total: number;
-  /** Aksiyasiz (eski) narx — faqat unitPrice'dan katta bo'lsa; chekda o'chirib ko'rsatiladi. */
-  oldUnitPrice?: number;
+  /** Aksiya qo'llangan bo'lsa: aksiya narxi va chegirma summasi (qator ostida alohida ko'rsatiladi). */
+  promo?: { unitPrice: number; amount: number };
   /** Menyudan tashqari qo'lda kiritilgan pozitsiya. */
   custom?: boolean;
 }
@@ -40,14 +42,23 @@ export interface ReceiptData {
     overtimeHours: number;
     billedHours: number;
     hourlyPrice: number;
+    /** Xona ijarasi ASL narxda. */
     amount: number;
+    /** Ochiq vaqtli xona: o'tirilgan (hisoblangan) daqiqalar. */
+    openEnded?: boolean;
+    minutes?: number;
+    /** Xona aksiyada bo'lsa: aksiya soatlik narxi va chegirma summasi. */
+    promo?: { hourlyPrice: number; amount: number };
   };
   customer?: string;
   waiter?: string;
   cashier?: string;
   lines: ReceiptLine[];
   itemsAmount: number;
+  /** Xona + taomlar ASL narxda. */
   subtotal: number;
+  /** Aksiya chegirmasi (xona + taomlar jami). */
+  promo?: number;
   discount: number;
   /** Xizmat haqi (ofitsiant uslugasi) — jamiga qo'shilgan. */
   service?: { rate: number; amount: number };
@@ -135,16 +146,20 @@ export function buildSessionReceipt({ kind, session, orders, payments, settings,
       billedHours: bill.billedHours,
       hourlyPrice: session.hourlyPriceSnapshot,
       amount: bill.roomAmount,
+      ...(bill.openEnded ? { openEnded: true, minutes: bill.chargedMinutes } : {}),
+      ...(bill.roomPromoDiscount > 0 ? { promo: { hourlyPrice: bill.promoHourlyPrice, amount: bill.roomPromoDiscount } } : {}),
     },
     customer: session.customerName,
     waiter: session.waiterName,
     cashier: cashierName,
     lines: bill.lines.map(line => ({
       name: lang === 'uz' ? line.name : line.nameRu, quantity: line.quantity, unitPrice: line.unitPrice, total: line.total,
-      ...(line.oldUnitPrice ? { oldUnitPrice: line.oldUnitPrice } : {}), ...(line.custom ? { custom: true } : {}),
+      ...(line.promoApplied && line.promoUnitPrice ? { promo: { unitPrice: line.promoUnitPrice, amount: line.promoDiscount } } : {}),
+      ...(line.custom ? { custom: true } : {}),
     })),
     itemsAmount: bill.barAmount,
     subtotal: bill.subtotal,
+    promo: bill.promoDiscount > 0 ? bill.promoDiscount : undefined,
     discount: bill.discount,
     service: bill.service > 0 ? { rate: bill.serviceRate, amount: bill.service } : undefined,
     total: bill.total,
@@ -170,7 +185,14 @@ export function buildBarReceipt({ order, payment, payments, settings, users = []
   const items = order.items.filter(item => !item.voided);
   const parts = payments && payments.length ? payments : [payment];
   const total = parts.reduce((sum, p) => sum + p.amount, 0);
-  const itemsAmount = items.reduce((sum, item) => sum + item.totalPrice, 0);
+  // Bar savdosida aksiya allaqachon narxga kirgan (oldUnitPrice = asl narx): chekda asl narx asosiy, aksiya alohida qator
+  const barLines: ReceiptLine[] = items.map(item => {
+    const regular = item.oldUnitPrice && item.oldUnitPrice > item.unitPrice ? item.oldUnitPrice : item.unitPrice;
+    const promo = regular > item.unitPrice ? { unitPrice: item.unitPrice, amount: (regular - item.unitPrice) * item.quantity } : undefined;
+    return { name: lang === 'uz' ? item.productName : item.productNameRu, quantity: item.quantity, unitPrice: regular, total: regular * item.quantity, ...(promo ? { promo } : {}), ...(item.custom ? { custom: true } : {}) };
+  });
+  const itemsAmount = barLines.reduce((sum, line) => sum + line.total, 0);
+  const promoTotal = barLines.reduce((sum, line) => sum + (line.promo?.amount ?? 0), 0);
   return {
     kind: 'receipt',
     number: payment.receiptNumber,
@@ -184,12 +206,10 @@ export function buildBarReceipt({ order, payment, payments, settings, users = []
     qrSeed: `${order.id}|${payment.receiptNumber}`,
     qr: loyaltyQr(parts.find(p => p.claimCode)?.claimCode, lang),
     cashier: payment.processedByName ?? users.find(u => u.id === payment.processedBy)?.name,
-    lines: items.map(item => ({
-      name: lang === 'uz' ? item.productName : item.productNameRu, quantity: item.quantity, unitPrice: item.unitPrice, total: item.totalPrice,
-      ...(item.oldUnitPrice && item.oldUnitPrice > item.unitPrice ? { oldUnitPrice: item.oldUnitPrice } : {}), ...(item.custom ? { custom: true } : {}),
-    })),
+    lines: barLines,
     itemsAmount,
     subtotal: itemsAmount,
+    promo: promoTotal > 0 ? promoTotal : undefined,
     discount: 0,
     total,
     payments: groupByMethod(parts),
@@ -216,27 +236,38 @@ export function printReceiptElement(root: HTMLElement, paperWidthMm: number): vo
 /** Printer sozlamalarini sinash uchun namuna chek (haqiqiy ma'lumot yozilmaydi). */
 export function buildSampleReceipt(settings: Settings, lang: Language): ReceiptData {
   const price = 150000;
+  const promoPrice = 120000;
+  const minutes = 145; // 2 soat 25 daqiqa — ochiq vaqt
   const now = Date.now();
+  const roomAmount = Math.round((minutes * price) / 60);
+  const roomPromo = roomAmount - Math.round((minutes * promoPrice) / 60);
   const lines: ReceiptLine[] = [
-    { name: 'Namuna mahsulot', quantity: 4, unitPrice: 25000, total: 100000, oldUnitPrice: 30000 },
+    { name: 'Namuna mahsulot', quantity: 4, unitPrice: 25000, total: 100000, promo: { unitPrice: 20000, amount: 20000 } },
     { name: 'Namuna taom', quantity: 2, unitPrice: 35000, total: 70000 },
     { name: 'Jarima (namuna)', quantity: 1, unitPrice: 50000, total: 50000, custom: true },
   ];
   const itemsAmount = lines.reduce((sum, line) => sum + line.total, 0);
-  const subtotal = 2 * price + itemsAmount;
-  const discount = 20000;
+  const itemsPromo = lines.reduce((sum, line) => sum + (line.promo?.amount ?? 0), 0);
+  const subtotal = roomAmount + itemsAmount;
+  const promo = roomPromo + itemsPromo;
+  const discount = 10000;
   const rate = settings.serviceRate > 0 ? settings.serviceRate : 0;
-  const serviceBase = settings.serviceBase === 'items' ? itemsAmount * ((subtotal - discount) / subtotal) : subtotal - discount;
+  const net = subtotal - promo - discount;
+  const serviceBase = settings.serviceBase === 'items' ? (itemsAmount - itemsPromo) * (net / (subtotal - promo)) : net;
   const service = rate > 0 ? Math.round((serviceBase * rate) / 100) : 0;
-  const total = subtotal - discount + service;
+  const total = net + service;
   return {
     kind: 'receipt', number: 'RCP-00000', printedAt: new Date(now).toISOString(), lang,
     business: business(settings),
     paperWidthMm: settings.paperWidthMm, showQr: settings.showReceiptQr, taxRate: settings.taxRate, qrSeed: 'test-receipt',
-    room: { number: 'VIP 01', name: 'Namuna xona', start: new Date(now - 2 * 3600 * 1000).toISOString(), end: new Date(now).toISOString(), bookedHours: 2, overtimeHours: 0, billedHours: 2, hourlyPrice: price, amount: 2 * price },
+    room: {
+      number: 'VIP 01', name: 'Namuna xona', start: new Date(now - minutes * 60 * 1000).toISOString(), end: new Date(now).toISOString(),
+      bookedHours: 0, overtimeHours: 0, billedHours: minutes / 60, hourlyPrice: price, amount: roomAmount,
+      openEnded: true, minutes, promo: { hourlyPrice: promoPrice, amount: roomPromo },
+    },
     customer: 'Sinov', waiter: 'Ofitsiant', cashier: 'Kassir',
     lines,
-    itemsAmount, subtotal, discount,
+    itemsAmount, subtotal, promo, discount,
     service: service > 0 ? { rate, amount: service } : undefined,
     total,
     payments: [{ method: 'cash', amount: 300000 }, { method: 'card', amount: total - 300000 }], paid: total, remaining: 0,

@@ -90,8 +90,8 @@ service cloud.firestore {
       allow read: if activeStaff();
       allow create: if isAdmin() || bootstrapping();
       allow update: if isAdmin()
-        // ofitsiant: bo'sh xonani band qiladi (sessiya bilan birga) yoki tozalangan xonani bo'shatadi
-        || (isWaiter() && changedOnly(['status', 'currentSessionId'])
+        // ofitsiant va kassir: bo'sh xonani band qiladi (sessiya bilan birga) yoki tozalangan xonani bo'shatadi
+        || ((isWaiter() || isBar()) && changedOnly(['status', 'currentSessionId'])
             && ((resource.data.status == 'available' && request.resource.data.status == 'occupied'
                  && existsAfter(/databases/$(database)/documents/sessions/$(request.resource.data.currentSessionId)))
                 || (resource.data.status == 'cleaning' && request.resource.data.status == 'available')))
@@ -123,14 +123,18 @@ service cloud.firestore {
     // ---------- xona sessiyalari ----------
     match /sessions/{id} {
       allow read: if activeStaff();
-      // ochish: narx xona narxiga teng bo'lishi shart (ofitsiant narxni o'zgartira olmaydi)
-      allow create: if (isWaiter() || isAdmin())
+      // ochish (ofitsiant, kassir, admin): narx xona narxiga teng bo'lishi shart. Soatlik (1..24) yoki ochiq vaqt (bookedHours == 0 + openEnded)
+      allow create: if (isWaiter() || isBar() || isAdmin())
         && request.resource.data.status == 'active'
         && request.resource.data.waiterId == request.auth.uid
         && request.resource.data.bookedHours is int
-        && request.resource.data.bookedHours >= 1 && request.resource.data.bookedHours <= 24
+        && ((request.resource.data.get('openEnded', false) != true && request.resource.data.bookedHours >= 1 && request.resource.data.bookedHours <= 24)
+            || (request.resource.data.get('openEnded', false) == true && request.resource.data.bookedHours == 0))
         && request.resource.data.itemsTotal == 0 && request.resource.data.paidTotal == 0
         && request.resource.data.hourlyPriceSnapshot == get(/databases/$(database)/documents/rooms/$(request.resource.data.roomId)).data.hourlyPrice
+        && (!('promoHourlyPriceSnapshot' in request.resource.data)
+            || request.resource.data.promoHourlyPriceSnapshot == get(/databases/$(database)/documents/rooms/$(request.resource.data.roomId)).data.get('promoHourlyPrice', 0))
+        && !('roomPromo' in request.resource.data) && !('promoProductIds' in request.resource.data)
         && !('finalBill' in request.resource.data) && !('cancelledAt' in request.resource.data);
       allow update: if isAdmin()
         // ofitsiant: soatni faqat KO'PAYTIRADI, buyurtma summasini faqat oshiradi
@@ -138,11 +142,15 @@ service cloud.firestore {
             && request.resource.data.bookedHours >= resource.data.bookedHours
             && request.resource.data.bookedHours <= 24
             && request.resource.data.itemsTotal >= resource.data.itemsTotal)
-        // kassir: to'lov, chegirma, yopish va menyudan tashqari pozitsiya qo'shish (buyurtma summasini faqat oshiradi)
+        // kassir: to'lov, chegirma, yopish, buyurtma qo'shish (summani faqat oshiradi), soat qo'shish (faqat ko'paytiradi, ≤ 24)
+        // va chek chiqarishda "Aksiya" belgilash (xona/mahsulot) — aksiya narxi xonadagi narxga teng bo'lishi shart
         || (isBar() && resource.data.status == 'active'
-            && changedOnly(['paidTotal', 'discount', 'status', 'endTime', 'finalBill', 'itemsTotal'])
+            && changedOnly(['paidTotal', 'discount', 'status', 'endTime', 'finalBill', 'itemsTotal', 'bookedHours', 'roomPromo', 'promoProductIds', 'promoHourlyPriceSnapshot'])
             && request.resource.data.paidTotal >= resource.data.paidTotal
             && request.resource.data.itemsTotal >= resource.data.itemsTotal
+            && request.resource.data.bookedHours >= resource.data.bookedHours && request.resource.data.bookedHours <= 24
+            && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['promoHourlyPriceSnapshot'])
+                || request.resource.data.promoHourlyPriceSnapshot == get(/databases/$(database)/documents/rooms/$(resource.data.roomId)).data.get('promoHourlyPrice', 0))
             && (request.resource.data.status == 'active'
                 || (request.resource.data.status == 'paid' && request.resource.data.finalBill.total <= request.resource.data.paidTotal)));
       allow delete: if false;
@@ -165,17 +173,13 @@ service cloud.firestore {
             && request.resource.data.source == 'bar'
             && request.resource.data.status == 'served'
             && request.resource.data.barStaffId == request.auth.uid)
-        // xona hisobiga menyudan tashqari narsa (jarima va h.k.): kassir/admin, aynan 1 ta "custom" pozitsiya, darhol "yetkazilgan"
+        // xona buyurtmasi (kassir yoki admin) — o'zi tayyorlab beradi: darhol "yetkazilgan" (menyudan tashqari pozitsiyalar ham shu yo'l bilan)
         || ((isBar() || isAdmin())
             && request.resource.data.source == 'room'
             && request.resource.data.status == 'served'
-            && request.resource.data.customOnly == true
             && request.resource.data.barStaffId == request.auth.uid
             && get(/databases/$(database)/documents/sessions/$(request.resource.data.sessionId)).data.status == 'active'
-            && request.resource.data.items.size() == 1
-            && request.resource.data.items[0].custom == true
-            && request.resource.data.items[0].productId.matches('custom:.*')
-            && request.resource.data.items[0].totalPrice is number && request.resource.data.items[0].totalPrice > 0
+            && request.resource.data.items.size() >= 1 && request.resource.data.items.size() <= 60
             && !('cancelledAt' in request.resource.data));
       // bekor qilish va pozitsiyani o'zgartirish — FAQAT admin
       allow update: if isAdmin()

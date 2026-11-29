@@ -23,6 +23,8 @@ export interface DailyReport {
   itemsRevenue: number;
   /** Xizmat haqi (ofitsiant uslugasi) — yopilgan xona hisoblaridan. */
   serviceRevenue: number;
+  /** Aksiya chegirmalari (xona ijarasi va taomlar, asl narxdan) — yopilgan xona hisoblaridan. */
+  promos: number;
   discounts: number;
   byCashier: Array<{ name: string; receipts: number; total: number }>;
   openRooms: number;
@@ -57,6 +59,7 @@ export function buildDailyReport({ date, payments, sessions, orders, settings, l
   const roomRevenue = closed.reduce((s, x) => s + (x.finalBill?.roomAmount || 0), 0);
   const discounts = closed.reduce((s, x) => s + (x.finalBill?.discount || 0), 0);
   const serviceRevenue = closed.reduce((s, x) => s + (x.finalBill?.service || 0), 0);
+  const promos = closed.reduce((s, x) => s + (x.finalBill?.promo || 0), 0);
   const itemsRevenue = closed.reduce((s, x) => s + (x.finalBill?.barAmount || 0), 0) + sum(barPays);
 
   const cashierMap = new Map<string, Payment[]>();
@@ -84,6 +87,7 @@ export function buildDailyReport({ date, payments, sessions, orders, settings, l
     roomRevenue,
     itemsRevenue,
     serviceRevenue,
+    promos,
     discounts,
     byCashier: Array.from(cashierMap.entries()).map(([name, list]) => ({ name, receipts: receipts(list), total: sum(list) })).sort((a, b) => b.total - a.total),
     openRooms: open.length,

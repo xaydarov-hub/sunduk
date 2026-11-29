@@ -69,6 +69,31 @@ export default function SettingsPage() {
         {draft.overtimeBilling && (
           <label className="block text-sm text-zinc-400 md:max-w-xs">{t('Bepul qo‘shimcha daqiqalar', 'Бесплатные минуты после окончания')}<input type="number" min="0" max="120" value={draft.overtimeGraceMinutes} onChange={event => set('overtimeGraceMinutes', Number(event.target.value))} className="input-dark mt-1" /></label>
         )}
+        <div className="space-y-3 rounded-xl border border-white/10 p-4">
+          <div className="font-medium">{t('Ochiq vaqtli xona (soatbay hisob)', 'Комната с открытым временем (почасовой счёт)')}</div>
+          <p className="text-xs text-zinc-500">{t('Xona “Ochiq vaqt” bilan ochilsa, vaqt yuradi va narx o‘tirgan vaqtga qarab o‘sib boradi. Narx qanday yaxlitlanishini shu yerda belgilang.', 'Если комната открыта в режиме «Открытое время», время идёт и цена растёт. Здесь задаётся округление.')}</p>
+          <div className="grid gap-3 md:grid-cols-2">
+            <label className="block text-sm text-zinc-400">{t('Hisoblash qadami', 'Шаг расчёта')}
+              <select value={draft.openStepMinutes} onChange={event => set('openStepMinutes', Number(event.target.value))} className="input-dark mt-1">
+                <option value={1}>{t('1 daqiqa (aniq vaqtga qarab)', '1 минута (точно по времени)')}</option>
+                <option value={5}>{t('5 daqiqa', '5 минут')}</option>
+                <option value={10}>{t('10 daqiqa', '10 минут')}</option>
+                <option value={15}>{t('15 daqiqa', '15 минут')}</option>
+                <option value={30}>{t('30 daqiqa (yarim soat)', '30 минут (полчаса)')}</option>
+                <option value={60}>{t('60 daqiqa (har boshlangan soat)', '60 минут (каждый начатый час)')}</option>
+              </select>
+            </label>
+            <label className="block text-sm text-zinc-400">{t('Minimal hisoblanadigan vaqt (daqiqa, 0 — yo‘q)', 'Минимальное время (мин., 0 — нет)')}
+              <input type="number" min="0" max="600" value={draft.openMinMinutes} onChange={event => set('openMinMinutes', Number(event.target.value))} className="input-dark mt-1" />
+            </label>
+          </div>
+          {(() => {
+            const step = [1, 5, 10, 15, 30, 60].includes(Number(draft.openStepMinutes)) ? Number(draft.openStepMinutes) : 1;
+            const minutes = Math.max(Math.max(0, Number(draft.openMinMinutes) || 0), Math.ceil(61 / step) * step);
+            const amount = Math.round((minutes * 150000) / 60);
+            return <div className="rounded-lg bg-black/25 p-3 text-xs text-zinc-400">{t('Misol: soatiga 150 000 so‘m, mijoz 61 daqiqa o‘tirdi →', 'Пример: 150 000 сум/час, гость просидел 61 минуту →')} <b className="text-gold-400">{minutes} {t('daqiqa', 'мин.')} = {amount.toLocaleString('ru-RU').replace(/,/g, ' ')} {t('so‘m', 'сум')}</b></div>;
+          })()}
+        </div>
         <label className="block text-sm text-zinc-400 md:max-w-xs">{t('Tozalash vaqti (daqiqa)', 'Время уборки (мин.)')}<input type="number" min="0" value={draft.cleaningDuration} onChange={event => set('cleaningDuration', Number(event.target.value))} className="input-dark mt-1" /></label>
       </section>
 

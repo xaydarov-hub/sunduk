@@ -76,7 +76,7 @@ export function RoomSessionDialog({ sessionId, onClose }: { sessionId: string | 
           <div className="space-y-4">
             <div className="rounded-xl bg-black/25 p-4"><SessionClock session={session} size="md" /></div>
 
-            {editable && (
+            {editable && !session.openEnded && (
               <div className="rounded-xl bg-black/25 p-4">
                 <div className="mb-2 text-sm text-zinc-400">{t('Belgilangan vaqt (admin o‘zgartira oladi)', 'Заданное время (меняет админ)')}</div>
                 <div className="flex items-center justify-between gap-3">

@@ -6,15 +6,16 @@ import { FakeQr } from '@/components/receipt/FakeQr';
 import { QrCode } from '@/components/receipt/QrCode';
 import { formatDate, formatDateTime, formatNumber, formatTime } from '@/lib/utils';
 import { paymentMethodLabel } from '@/lib/labels';
+import { formatMinutes } from '@/lib/duration';
 
 const text = {
   uz: {
     bill: 'HISOB (SHOT)', receipt: 'TO‘LOV CHEKI', copy: 'NUSXA',
     number: 'Chek №', date: 'Sana', room: 'Xona', customer: 'Mijoz', waiter: 'Ofitsiant', cashier: 'Kassir',
     roomSection: 'XONA IJARASI', start: 'Boshlandi', end: 'Tugadi', now: 'Hozir',
-    hours: 'soat', extra: 'Qo‘shimcha vaqt', items: 'BUYURTMALAR',
+    hours: 'soat', min: 'daq', perHour: 'soat', extra: 'Qo‘shimcha vaqt', items: 'BUYURTMALAR', sat: 'O‘tirilgan vaqt',
     subtotal: 'Oraliq jami', discount: 'Chegirma', total: 'JAMI', vat: 'shu jumladan QQS',
-    service: 'Xizmat haqi', oldPrice: 'Eski narx', noPromo: 'Aksiyasiz hisoblaganda', withPromo: 'Aksiya bilan', saved: 'Siz tejadingiz!',
+    service: 'Xizmat haqi', promo: 'Aksiya', promoTotal: 'Aksiya chegirmasi', saved: 'Siz tejadingiz!',
     paid: 'To‘langan', paidNow: 'To‘landi', change: 'Qaytim', remaining: 'Qoldiq', pay: 'To‘lov kassada qabul qilinadi',
     thanks: 'Rahmat!',
   },
@@ -22,9 +23,9 @@ const text = {
     bill: 'СЧЁТ', receipt: 'ЧЕК ОПЛАТЫ', copy: 'КОПИЯ',
     number: 'Чек №', date: 'Дата', room: 'Комната', customer: 'Гость', waiter: 'Официант', cashier: 'Кассир',
     roomSection: 'АРЕНДА КОМНАТЫ', start: 'Начало', end: 'Конец', now: 'Сейчас',
-    hours: 'ч.', extra: 'Доп. время', items: 'ЗАКАЗЫ',
+    hours: 'ч.', min: 'мин', perHour: 'час', extra: 'Доп. время', items: 'ЗАКАЗЫ', sat: 'Время в комнате',
     subtotal: 'Промежуточный итог', discount: 'Скидка', total: 'ИТОГО', vat: 'в т.ч. НДС',
-    service: 'Обслуживание', oldPrice: 'Старая цена', noPromo: 'Без акции', withPromo: 'По акции', saved: 'Вы сэкономили!',
+    service: 'Обслуживание', promo: 'Акция', promoTotal: 'Скидка по акции', saved: 'Вы сэкономили!',
     paid: 'Оплачено', paidNow: 'Оплата', change: 'Сдача', remaining: 'Остаток', pay: 'Оплата принимается на кассе',
     thanks: 'Спасибо!',
   },
@@ -43,6 +44,7 @@ const Sep = ({ solid }: { solid?: boolean }) => <div className={solid ? 'r-sep r
 
 /**
  * 58/80/88 mm termo-printer uchun chek. Faqat qora-oq: kulrang va fon rang ishlatilmaydi.
+ * Asosiy narxlar — ASL narxlar; aksiya har bir qator ostida alohida ("Aksiya") qator bo'lib chiqadi.
  */
 export function ReceiptSheet({ data }: { data: ReceiptData }) {
   const t = text[data.lang];
@@ -50,11 +52,8 @@ export function ReceiptSheet({ data }: { data: ReceiptData }) {
   const isReceipt = data.kind === 'receipt';
   const vat = data.taxRate > 0 ? Math.round((data.total * data.taxRate) / (100 + data.taxRate)) : 0;
   const footerLines = data.business.footer.split('\n').filter(line => line.trim());
-  const hasOld = (line: ReceiptData['lines'][number]) => !!line.oldUnitPrice && line.oldUnitPrice > line.unitPrice;
-  // Aksiya: eski narxda hisoblaganda qancha bo'lardi va qancha tejaldi (faqat ko'rsatish uchun)
-  const itemsNow = data.lines.reduce((sum, line) => sum + line.total, 0);
-  const itemsOld = data.lines.reduce((sum, line) => sum + (hasOld(line) ? (line.oldUnitPrice as number) : line.unitPrice) * line.quantity, 0);
-  const savings = itemsOld - itemsNow;
+  const promoTotal = data.promo ?? 0;
+  const room = data.room;
 
   return (
     <div className={`receipt${data.paperWidthMm <= 58 ? ' receipt-narrow' : ''}`} style={{ width: `${data.paperWidthMm}mm` }}>
@@ -71,31 +70,36 @@ export function ReceiptSheet({ data }: { data: ReceiptData }) {
 
       {data.number && <Row left={t.number} right={data.number} bold />}
       <Row left={t.date} right={formatDateTime(data.printedAt)} />
-      {data.room && <Row left={t.room} right={`${data.room.number}`} bold />}
-      {data.room?.name && <div className="r-small r-right">{data.room.name}</div>}
+      {room && <Row left={t.room} right={`${room.number}`} bold />}
+      {room?.name && <div className="r-small r-right">{room.name}</div>}
       {data.customer && <Row left={t.customer} right={data.customer} />}
       {data.waiter && <Row left={t.waiter} right={data.waiter} />}
       {data.cashier && <Row left={t.cashier} right={data.cashier} />}
 
-      {data.room && (
+      {room && (
         <>
           <Sep />
           <div className="r-section">{t.roomSection}</div>
-          <Row
-            left={`${t.start}: ${formatTime(data.room.start)} (${formatDate(data.room.start)})`}
-            right={undefined}
-          />
-          <Row left={`${t.end}: ${data.room.end ? formatTime(data.room.end) : `${t.now} ${formatTime(data.printedAt)}`}`} />
-          <Row
-            left={`${data.room.bookedHours} ${t.hours} × ${formatNumber(data.room.hourlyPrice)}`}
-            right={formatNumber(data.room.bookedHours * data.room.hourlyPrice)}
-            bold
-          />
-          {data.room.overtimeHours > 0 && (
+          <Row left={`${t.start}: ${formatTime(room.start)} (${formatDate(room.start)})`} right={undefined} />
+          <Row left={`${t.end}: ${room.end ? formatTime(room.end) : `${t.now} ${formatTime(data.printedAt)}`}`} />
+          {room.openEnded ? (
             <Row
-              left={`${t.extra}: ${data.room.overtimeHours} ${t.hours} × ${formatNumber(data.room.hourlyPrice)}`}
-              right={formatNumber(data.room.overtimeHours * data.room.hourlyPrice)}
+              left={`${formatMinutes(room.minutes ?? 0, data.lang)} × ${formatNumber(room.hourlyPrice)}/${t.perHour}`}
+              right={formatNumber(room.amount)}
               bold
+            />
+          ) : (
+            <>
+              <Row left={`${room.bookedHours} ${t.hours} × ${formatNumber(room.hourlyPrice)}`} right={formatNumber(room.bookedHours * room.hourlyPrice)} bold />
+              {room.overtimeHours > 0 && (
+                <Row left={`${t.extra}: ${room.overtimeHours} ${t.hours} × ${formatNumber(room.hourlyPrice)}`} right={formatNumber(room.overtimeHours * room.hourlyPrice)} bold />
+              )}
+            </>
+          )}
+          {room.promo && (
+            <Row
+              left={<span className="r-small">{t.promo}: {formatNumber(room.promo.hourlyPrice)}/{t.perHour}</span>}
+              right={<span className="r-small">−{formatNumber(room.promo.amount)}</span>}
             />
           )}
         </>
@@ -109,32 +113,26 @@ export function ReceiptSheet({ data }: { data: ReceiptData }) {
             <div key={`${line.name}-${index}`} className="r-item">
               <div className="r-item-name">{line.name}</div>
               <Row left={`${line.quantity} × ${formatNumber(line.unitPrice)}`} right={formatNumber(line.total)} bold />
-              {hasOld(line) && (
+              {line.promo && (
                 <Row
-                  left={<span className="r-small">{t.oldPrice}: <s>{formatNumber(line.oldUnitPrice as number)}</s> × {line.quantity}</span>}
-                  right={<s className="r-small">{formatNumber((line.oldUnitPrice as number) * line.quantity)}</s>}
+                  left={<span className="r-small">{t.promo}: {formatNumber(line.promo.unitPrice)} × {line.quantity}</span>}
+                  right={<span className="r-small">−{formatNumber(line.promo.amount)}</span>}
                 />
               )}
             </div>
           ))}
-          {savings > 0 && (
-            <>
-              <Sep />
-              <Row left={t.noPromo} right={<s>{formatNumber(itemsOld)}</s>} />
-              <Row left={t.withPromo} right={formatNumber(itemsNow)} />
-              <Row left={t.saved} right={formatNumber(savings)} bold />
-            </>
-          )}
         </>
       )}
 
       <Sep />
-      {(data.discount > 0 || data.room || data.service) && <Row left={t.subtotal} right={formatNumber(data.subtotal)} />}
+      {(promoTotal > 0 || data.discount > 0 || data.service || room) && <Row left={t.subtotal} right={formatNumber(data.subtotal)} />}
+      {promoTotal > 0 && <Row left={t.promoTotal} right={`-${formatNumber(promoTotal)}`} />}
       {data.discount > 0 && <Row left={t.discount} right={`-${formatNumber(data.discount)}`} />}
       {data.service && <Row left={`${t.service} (${data.service.rate}%)`} right={`+${formatNumber(data.service.amount)}`} />}
       <Sep solid />
       <Row left={t.total} right={`${formatNumber(data.total)} ${symbol}`} big />
       {vat > 0 && <Row left={`${t.vat} (${data.taxRate}%)`} right={formatNumber(vat)} />}
+      {promoTotal > 0 && <div className="r-center r-bold r-gap">{t.saved} {formatNumber(promoTotal)} {symbol}</div>}
 
       {isReceipt && data.payments.length > 0 && (
         <>

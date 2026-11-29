@@ -27,7 +27,10 @@ export interface Room {
   number: string;
   name: string;
   capacity: number;
+  /** Asl soatlik narx. */
   hourlyPrice: number;
+  /** Aksiya soatlik narxi (ixtiyoriy). Faqat kassir chek chiqarishda "Aksiya" tugmasini bossa qo'llanadi. */
+  promoHourlyPrice?: number;
   status: RoomStatus;
   description?: string;
   image?: string;
@@ -41,9 +44,17 @@ export interface Room {
 export interface SessionBillSnapshot {
   billedHours: number;
   overtimeHours: number;
+  /** Xona ijarasi — ASL narxda (aksiyasiz). */
   roomAmount: number;
   barAmount: number;
   discount: number;
+  /** Aksiya chegirmasi: jami, xona ijarasidan va taom/ichimliklardan. */
+  promo?: number;
+  roomPromo?: number;
+  itemsPromo?: number;
+  /** Ochiq vaqtli (soatbay) sessiya bo'lsa: hisoblangan daqiqalar. */
+  openEnded?: boolean;
+  chargedMinutes?: number;
   /** Xizmat haqi (ofitsiant uslugasi) summasi va foizi — yopilish paytida muzlatiladi. */
   service?: number;
   serviceRate?: number;
@@ -64,8 +75,16 @@ export interface RoomSession {
   startTime: string; // ISO string
   endTime?: string; // ISO string when closed
   hourlyPriceSnapshot: number; // price at the time of opening
-  /** Ofitsiant tanlagan (oldindan belgilangan) soatlar soni. */
+  /** Oldindan belgilangan soatlar soni. Ochiq vaqtli sessiyada 0. */
   bookedHours: number;
+  /** Ochiq vaqt: xona ochilganda vaqt yoqiladi, narx o'tirilgan vaqtga qarab o'sib boradi. */
+  openEnded?: boolean;
+  /** Xona ochilgandagi aksiya soatlik narxi (xonada bo'lsa). */
+  promoHourlyPriceSnapshot?: number;
+  /** Kassir "Aksiya" ni bossa — xona ijarasi aksiya narxida hisoblanadi. */
+  roomPromo?: boolean;
+  /** Kassir "Aksiya" ni bosgan mahsulotlar (productId) — ularning aksiya narxi qo'llanadi. */
+  promoProductIds?: string[];
   /** Kassir/admin bergan chegirma (so'mda). */
   discount?: number;
   /** Bekor qilinmagan buyurtmalar summasi (buyurtma/bekor qilishda tranzaksiya ichida yuritiladi). */
@@ -123,9 +142,11 @@ export interface Product {
   barcode?: string;
   /** Kelish narxi (tannarx). */
   costPrice: number;
-  /** Yangi narx — mijoz haqiqatda to'laydigan (aksiya) narx. */
+  /** Asl (oddiy) sotuv narxi — chekda asosiy narx shu. */
   salePrice: number;
-  /** Eski narx (aksiyasiz). salePrice'dan katta bo'lsa chekda o'chirib ko'rsatiladi; 0/bo'sh — aksiya yo'q. */
+  /** Aksiya narxi (ixtiyoriy, salePrice'dan kichik). Doimiy EMAS: kassir chek chiqarishda qator oldidagi "Aksiya" tugmasini bossa qo'llanadi. */
+  promoPrice?: number;
+  /** @deprecated Eski model (doimiy aksiya). Faqat eski yozuvlar uchun o'qiladi. */
   oldPrice?: number;
   unit: string; // dona, litr, kg, etc.
   minStock: number;
@@ -194,7 +215,9 @@ export interface OrderItem {
   quantity: number;
   unitPrice: number;
   totalPrice: number;
-  /** Buyurtma berilgan paytdagi eski (aksiyasiz) narx — chekda ko'rsatish uchun nusxalanadi. */
+  /** Buyurtma berilgan paytdagi aksiya narxi (mavjud bo'lsa): kassir qator oldidagi "Aksiya" ni bossa shu narx qo'llanadi. */
+  promoUnitPrice?: number;
+  /** Narx allaqachon aksiya bilan pasaytirilgan bo'lsa (bar savdosi): asl narx. Chekda asosiy narx sifatida chiqadi. */
   oldUnitPrice?: number;
   /** Menyudan tashqari qo'lda kiritilgan pozitsiya (jarima va h.k.): ombor yuritilmaydi. */
   custom?: boolean;
@@ -372,6 +395,10 @@ export interface Settings {
   serviceRate: number;
   /** Xizmat haqi nimadan hisoblanadi: 'all' — xona + taomlar, 'items' — faqat taom va ichimliklar. */
   serviceBase: 'all' | 'items';
+  /** Ochiq vaqtli xona: hisoblash qadami (daqiqa): 1, 5, 10, 15, 30 yoki 60. */
+  openStepMinutes: number;
+  /** Ochiq vaqtli xona: minimal hisoblanadigan vaqt (daqiqa). 0 — minimal yo'q. */
+  openMinMinutes: number;
   receiptFooter: string;
   defaultLanguage: Language;
   cleaningDuration: number; // minutes after session closes before room becomes available

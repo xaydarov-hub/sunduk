@@ -21,8 +21,9 @@ import {
   User, Room, RoomSession, Order, OrderItem, Product, Category, Payment, Expense, Customer, Booking,
   InventoryMovement, Notification, ActivityLog, Settings, Language, OrderStatus, PaymentMethod, UserRole,
 } from '@/types';
-import { calculateCombinedBill, snapshotBill } from '@/lib/calculations';
+import { calculateCombinedBill, normalizeStep, snapshotBill } from '@/lib/calculations';
 import { CustomItemInput, cleanCustomItem } from '@/lib/customItem';
+import { promoPriceOf } from '@/lib/pricing';
 import { formatCurrency, generateId, isStockTracked as isTracked } from '@/lib/utils';
 import { nowIso, nowMs, syncClock } from '@/lib/clock';
 import {
@@ -44,7 +45,7 @@ export interface Toast {
   duration?: number;
 }
 
-export interface OrderRequestItem { productId: string; quantity: number }
+export interface OrderRequestItem { productId: string; quantity: number; /** Bar savdosi: shu mahsulot aksiya narxida sotilsin. */ promo?: boolean }
 export type { CustomItemInput };
 type NewNotification = Omit<Notification, 'id' | 'createdAt' | 'isRead' | 'readBy'>;
 
@@ -112,10 +113,12 @@ interface AppState {
   voidOrderItem: (orderId: string, itemId: string, reason: string) => Promise<ActionResult>; // faqat admin
 
   // To'lovlar
-  paySession: (params: { sessionId: string; parts: Array<{ method: PaymentMethod; amount: number; redemptionId?: string }>; discount?: number }) => Promise<ActionResult<{ receiptNumber: string; completed: boolean; paid: number; remaining: number }>>;
+  paySession: (params: { sessionId: string; parts: Array<{ method: PaymentMethod; amount: number; redemptionId?: string }>; discount?: number; /** Hisob ko'rsatilgan vaqt (ms): ochiq vaqtli xonada ko'rsatilgan summa bilan to'lov mos tushishi uchun. */ at?: number }) => Promise<ActionResult<{ receiptNumber: string; completed: boolean; paid: number; remaining: number }>>;
   checkoutBarSale: (params: { items: OrderRequestItem[]; custom?: CustomItemInput[]; method: PaymentMethod; bonus?: { redemptionId: string; amount: number } }) => Promise<ActionResult<{ order: Order; payment: Payment; payments: Payment[] }>>;
   /** Xona hisobiga menyudan tashqari narsa qo'shish (kassir/admin): nom + narx + soni. */
   addCustomItem: (params: { sessionId: string } & CustomItemInput) => Promise<ActionResult<{ order: Order }>>;
+  /** Kassir/admin: chek chiqarishda "Aksiya" tugmasi — xona ijarasi (room) yoki mahsulot (productId) aksiya narxida hisoblansin. */
+  setPromo: (params: { sessionId: string; productIds?: string[]; room?: boolean; on: boolean }) => Promise<ActionResult>;
 
   // Mahsulotlar
   addProduct: (product: Omit<Product, 'id'>) => void;
@@ -167,6 +170,8 @@ const readLanguage = (): Language => {
 const col = (name: string) => collection(getDb(), name);
 const ref = (name: string, id: string) => doc(getDb(), name, id);
 const newId = (name: string) => doc(col(name)).id;
+/** Bildirishnoma ID'si teskari vaqt bilan boshlanadi: yangisi ro'yxatda birinchi chiqadi (murakkab indeks kerak emas). */
+const newNotificationId = () => `${String(9999999999999 - Date.now()).padStart(13, '0')}-${doc(col('notifications')).id}`;
 const pad = (n: number, width: number) => String(n).padStart(width, '0');
 const stripId = <T extends { id: string }>(value: T): Omit<T, 'id'> => { const { id: _id, ...rest } = value; void _id; return rest; };
 
@@ -254,12 +259,24 @@ function startSync(profile: User) {
   listen<RoomSession>('sessions', query(col('sessions'), where('status', '==', 'active')), items => { live.sessions = items; publish('sessions'); });
   listen<Order>('orders', query(col('orders'), where('createdAt', '>=', since)), items => { live.orders = items; publish('orders'); });
 
-  listen<Notification & { readBy?: string[] }>(
-    'notifications',
-    query(col('notifications'), where('targetRole', 'in', [role, 'all']), orderBy('createdAt', 'desc'), limit(30)),
-    items => useStore.setState({ notifications: items.map(n => ({ ...n, isRead: (n.readBy || []).includes(profile.id) })) }),
-    'notifications',
-  );
+  // Bildirishnomalar: faqat tenglik so'rovlari (rolim va "hammaga") — murakkab indeks KERAK EMAS.
+  // Hujjat ID'si teskari vaqt bilan boshlanadi (newNotificationId), shuning uchun eng yangilari birinchi keladi.
+  const noteBuckets: Record<string, Array<Notification & { readBy?: string[] }>> = {};
+  const applyNotifications = () => {
+    const merged = Object.values(noteBuckets).flat()
+      .map(n => ({ ...n, isRead: (n.readBy || []).includes(profile.id) }))
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+      .slice(0, 30);
+    useStore.setState({ notifications: merged });
+  };
+  [role, 'all'].forEach((target, index) => {
+    listen<Notification & { readBy?: string[] }>(
+      `notifications:${target}`,
+      query(col('notifications'), where('targetRole', '==', target), limit(40)),
+      items => { noteBuckets[target] = items; applyNotifications(); },
+      index === 0 ? 'notifications' : 'notifications-all',
+    );
+  });
 
   if (role === 'bar' || role === 'admin') {
     subscribe('loyalty', (ok, fail) => onSnapshot(ref(COL.config, 'config'), snap => {
@@ -371,13 +388,13 @@ function txLog(tx: Transaction, actor: User, action: string, details: string, en
   tx.set(ref('activityLogs', id), log);
 }
 function txNotify(tx: Transaction, notification: NewNotification) {
-  const id = newId('notifications');
+  const id = newNotificationId();
   tx.set(ref('notifications', id), { ...notification, id, createdAt: nowIso(), readBy: [] });
 }
 
-/** Aksiya narxi bo'lsa (eski narx yangisidan katta) — buyurtma pozitsiyasiga nusxalanadigan maydon. */
-const oldPriceField = (product: Product): { oldUnitPrice?: number } =>
-  product.oldPrice && product.oldPrice > product.salePrice ? { oldUnitPrice: product.oldPrice } : {};
+/** Mahsulotda aksiya narxi bo'lsa (asl narxdan past) — buyurtma pozitsiyasiga nusxalanadi: kassir "Aksiya" ni bossa qo'llanadi. */
+const validPromo = (product: Product): number => promoPriceOf(product);
+const promoField = (product: Product): { promoUnitPrice?: number } => (validPromo(product) ? { promoUnitPrice: validPromo(product) } : {});
 
 const toCustomOrderItem = (item: { name: string; price: number; quantity: number }): OrderItem => {
   const id = generateId();
@@ -393,6 +410,8 @@ const sanitizeItems = (items: OrderRequestItem[]): Map<string, number> => {
   });
   return need;
 };
+/** Bar savdosida aksiya narxida sotilishi so'ralgan mahsulotlar. */
+const promoRequested = (items: OrderRequestItem[]): Set<string> => new Set(items.filter(i => i.promo).map(i => i.productId));
 
 // ----------------------------------------------------------------
 // Store
@@ -582,10 +601,12 @@ export const useStore = create<AppState>()((set, get) => {
       } catch (error) { return { ok: false, error: explain(error) }; }
     },
     openRoom: async ({ roomId, hours, customerName, customerPhone }) => {
-      const actor = requireRole('waiter', 'admin');
+      const actor = requireRole('waiter', 'bar', 'admin');
       if (!actor) return forbidden();
-      const bookedHours = Math.floor(hours);
-      if (!Number.isFinite(bookedHours) || bookedHours < 1 || bookedHours > 24) return fail('Soat 1 dan 24 gacha bo‘lishi kerak', 'Часы должны быть от 1 до 24');
+      // hours = 0 — ochiq vaqt: xona ochilganda vaqt yoqiladi, narx o'tirilgan vaqtga qarab o'sib boradi
+      const openEnded = !hours;
+      const bookedHours = openEnded ? 0 : Math.floor(hours);
+      if (!openEnded && (!Number.isFinite(bookedHours) || bookedHours < 1 || bookedHours > 24)) return fail('Soat 1 dan 24 gacha bo‘lishi kerak', 'Часы должны быть от 1 до 24');
       const sessionId = newId('sessions');
       return run(async tx => {
         const roomSnap = await tx.get(ref('rooms', roomId));
@@ -593,33 +614,36 @@ export const useStore = create<AppState>()((set, get) => {
         const room = asDoc<Room>(roomSnap);
         if (room.isActive === false) throw new DomainError(msg('Xona topilmadi', 'Комната не найдена'));
         // Boshqa ofitsiant shu xonani oldinroq ochgan bo'lsa — tranzaksiya buni ushlaydi
-        if (room.status !== 'available') throw new DomainError(msg('Xona hozir bo‘sh emas (boshqa ofitsiant ochgan bo‘lishi mumkin)', 'Комната уже занята (возможно, открыл другой официант)'));
+        if (room.status !== 'available') throw new DomainError(msg('Xona hozir bo‘sh emas (boshqa kishi ochgan bo‘lishi mumkin)', 'Комната уже занята (возможно, открыл другой сотрудник)'));
         const session: RoomSession = {
           id: sessionId, roomId, roomNumber: room.number, roomName: room.name,
           customerName: customerName?.trim() || undefined, customerPhone,
           waiterId: actor.id, waiterName: actor.name, billType: 'combined',
           startTime: nowIso(), bookedHours, hourlyPriceSnapshot: room.hourlyPrice,
+          ...(openEnded ? { openEnded: true } : {}),
+          ...(room.promoHourlyPrice && room.promoHourlyPrice > 0 && room.promoHourlyPrice < room.hourlyPrice ? { promoHourlyPriceSnapshot: room.promoHourlyPrice } : {}),
           itemsTotal: 0, paidTotal: 0, status: 'active',
         };
         tx.set(ref('sessions', sessionId), session);
         tx.update(ref('rooms', roomId), { status: 'occupied', currentSessionId: sessionId });
-        txLog(tx, actor, 'room_opened', `${room.number} xonasi ochildi — ${bookedHours} soat × ${formatCurrency(room.hourlyPrice)}${session.customerName ? ` (${session.customerName})` : ''}`, 'session', sessionId);
+        txLog(tx, actor, 'room_opened', `${room.number} xonasi ochildi — ${openEnded ? 'ochiq vaqt' : `${bookedHours} soat`} × ${formatCurrency(room.hourlyPrice)}${session.customerName ? ` (${session.customerName})` : ''}`, 'session', sessionId);
         txNotify(tx, {
           title: `${room.number} ochildi`, titleRu: `${room.number} открыта`,
-          message: `${room.number}: ${bookedHours} soat. Ofitsiant: ${actor.name}`, messageRu: `${room.number}: ${bookedHours} ч. Официант: ${actor.name}`,
+          message: `${room.number}: ${openEnded ? 'ochiq vaqt' : `${bookedHours} soat`}. ${actor.name}`, messageRu: `${room.number}: ${openEnded ? 'открытое время' : `${bookedHours} ч.`} ${actor.name}`,
           type: 'info', targetRole: 'admin',
         });
         return { session };
       });
     },
     extendSession: async (sessionId, hours = 1) => {
-      const actor = requireRole('waiter', 'admin');
+      const actor = requireRole('waiter', 'bar', 'admin');
       if (!actor) return forbidden();
       const add = Math.floor(hours);
       return run(async tx => {
         const snap = await tx.get(ref('sessions', sessionId));
         if (!snap.exists() || snap.data().status !== 'active') throw new DomainError(msg('Sessiya ochiq emas', 'Сессия не активна'));
         const session = asDoc<RoomSession>(snap);
+        if (session.openEnded) throw new DomainError(msg('Ochiq vaqtli xonada soat qo‘shish kerak emas — vaqt o‘zi yuritiladi', 'В комнате с открытым временем добавлять часы не нужно — время идёт само'));
         if (add < 1 || session.bookedHours + add > 24) throw new DomainError(msg('Soat 24 dan oshmasligi kerak', 'Не более 24 часов'));
         tx.update(ref('sessions', sessionId), { bookedHours: session.bookedHours + add });
         txLog(tx, actor, 'session_extended', `${session.roomNumber}: +${add} soat (jami ${session.bookedHours + add} soat)`, 'session', sessionId);
@@ -635,8 +659,44 @@ export const useStore = create<AppState>()((set, get) => {
         const snap = await tx.get(ref('sessions', sessionId));
         if (!snap.exists() || snap.data().status !== 'active') throw new DomainError(msg('Sessiya ochiq emas', 'Сессия не активна'));
         const session = asDoc<RoomSession>(snap);
+        if (session.openEnded) throw new DomainError(msg('Ochiq vaqtli xonada soat belgilanmaydi', 'В комнате с открытым временем часы не задаются'));
         tx.update(ref('sessions', sessionId), { bookedHours: value });
         txLog(tx, actor, 'session_hours_changed', `${session.roomNumber}: ${session.bookedHours} → ${value} soat`, 'session', sessionId);
+        return {};
+      });
+    },
+    setPromo: async ({ sessionId, productIds = [], room, on }) => {
+      const actor = requireRole('bar', 'admin');
+      if (!actor) return forbidden();
+      if (!productIds.length && room === undefined) return fail('Nima uchun aksiya?', 'Для чего акция?');
+      return run(async tx => {
+        const sessionRef = ref('sessions', sessionId);
+        const snap = await tx.get(sessionRef);
+        if (!snap.exists() || snap.data().status !== 'active') throw new DomainError(msg('Sessiya ochiq emas', 'Сессия не активна'));
+        const session = asDoc<RoomSession>(snap);
+        const patch: Record<string, unknown> = {};
+        const notes: string[] = [];
+        if (room !== undefined) {
+          let promoRate = session.promoHourlyPriceSnapshot ?? 0;
+          if (on && !(promoRate > 0)) {
+            // Xona ochilganda aksiya narxi yo'q edi — xonaning hozirgi aksiya narxini olamiz
+            const roomSnap = await tx.get(ref('rooms', session.roomId));
+            const current = roomSnap.exists() ? (asDoc<Room>(roomSnap).promoHourlyPrice ?? 0) : 0;
+            if (!(current > 0 && current < session.hourlyPriceSnapshot)) throw new DomainError(msg('Bu xona uchun aksiya narxi belgilanmagan (Admin → Xonalar → Narxlar)', 'Для этой комнаты не задана акционная цена (Админ → Комнаты → Тарифы)'));
+            promoRate = current;
+            patch.promoHourlyPriceSnapshot = current;
+          }
+          patch.roomPromo = on;
+          notes.push(`xona ijarasi${on ? ` ${formatCurrency(promoRate)}/soat` : ''}`);
+        }
+        if (productIds.length) {
+          const set = new Set(session.promoProductIds ?? []);
+          productIds.forEach(id => (on ? set.add(id) : set.delete(id)));
+          patch.promoProductIds = Array.from(set);
+          notes.push(`${productIds.length} ta mahsulot`);
+        }
+        tx.update(sessionRef, patch);
+        txLog(tx, actor, on ? 'promo_on' : 'promo_off', `${session.roomNumber}: aksiya ${on ? 'yoqildi' : 'o‘chirildi'} — ${notes.join(', ')}`, 'session', sessionId);
         return {};
       });
     },
@@ -690,7 +750,7 @@ export const useStore = create<AppState>()((set, get) => {
       if (!actor || !session || session.status !== 'active') return;
       const batch = writeBatch(getDb());
       (['bar', 'admin'] as const).forEach(targetRole => {
-        const id = newId('notifications');
+        const id = newNotificationId();
         batch.set(ref('notifications', id), {
           id, title: 'To‘lov so‘rovi', titleRu: 'Запрос оплаты', message: `${session.roomNumber} xonasi hisobni so‘ramoqda`, messageRu: `${session.roomNumber} просит счёт`,
           type: 'warning', targetRole, reference: session.id, createdAt: nowIso(), readBy: [],
@@ -703,8 +763,10 @@ export const useStore = create<AppState>()((set, get) => {
 
     // ---- Buyurtmalar ----
     createOrder: async ({ sessionId, items, notes }) => {
-      const actor = requireRole('waiter', 'admin');
+      const actor = requireRole('waiter', 'bar', 'admin');
       if (!actor) return forbidden();
+      // Kassir va admin o'zi tayyorlab beradi: buyurtma darhol "yetkazilgan". Ofitsiant buyurtmasi barga tushadi.
+      const direct = actor.role !== 'waiter';
       const need = sanitizeItems(items);
       if (!need.size) return fail('Buyurtma bo‘sh', 'Заказ пуст');
       const orderId = newId('orders');
@@ -724,24 +786,27 @@ export const useStore = create<AppState>()((set, get) => {
           if (isTracked(product) && product.currentStock < quantity) {
             throw new DomainError(msg(`"${product.name}" yetarli emas (qoldiq: ${product.currentStock} ${product.unit})`, `"${product.nameRu}" недостаточно (остаток: ${product.currentStock} ${product.unit})`));
           }
-          orderItems.push({ id: generateId(), productId, productName: product.name, productNameRu: product.nameRu, quantity, unitPrice: product.salePrice, totalPrice: quantity * product.salePrice, ...oldPriceField(product) });
+          orderItems.push({ id: generateId(), productId, productName: product.name, productNameRu: product.nameRu, quantity, unitPrice: product.salePrice, totalPrice: quantity * product.salePrice, ...promoField(product) });
         }
         const total = orderItems.reduce((sum, i) => sum + i.totalPrice, 0);
         const seq =((counterSnap.exists() ? (counterSnap.data().order as number) : 0) || 0) + 1;
         const now = nowIso();
         const order: Order = {
           id: orderId, orderNumber: `ORD-${pad(seq, 3)}`, source: 'room', sessionId, roomId: session.roomId, roomNumber: session.roomNumber,
-          waiterId: actor.id, waiterName: actor.name, items: orderItems, totalAmount: total, status: 'new',
+          ...(direct ? { barStaffId: actor.id, barStaffName: actor.name, status: 'served' as const, servedAt: now } : { waiterId: actor.id, waiterName: actor.name, status: 'new' as const }),
+          items: orderItems, totalAmount: total,
           notes: notes?.trim() || undefined, inventoryDeducted: true, createdAt: now, updatedAt: now,
         };
         tx.set(ref('orders', orderId), order);
         tx.update(sessionRef, { itemsTotal: (session.itemsTotal ?? 0) + total });
         tx.set(ref('counters', 'main'), { order: seq }, { merge: true });
         stockWrites(tx, actor, products, orderItems, order, 'out');
-        txNotify(tx, {
-          title: `Yangi buyurtma: ${order.orderNumber}`, titleRu: `Новый заказ: ${order.orderNumber}`,
-          message: `${session.roomNumber} xonasidan yangi buyurtma`, messageRu: `Новый заказ из комнаты ${session.roomNumber}`, type: 'info', targetRole: 'bar',
-        });
+        if (!direct) {
+          txNotify(tx, {
+            title: `Yangi buyurtma: ${order.orderNumber}`, titleRu: `Новый заказ: ${order.orderNumber}`,
+            message: `${session.roomNumber} xonasidan yangi buyurtma`, messageRu: `Новый заказ из комнаты ${session.roomNumber}`, type: 'info', targetRole: 'bar',
+          });
+        }
         txLog(tx, actor, 'order_created', `${session.roomNumber}: ${order.orderNumber} — ${formatCurrency(total)}`, 'order', orderId);
         return { order };
       });
@@ -789,7 +854,7 @@ export const useStore = create<AppState>()((set, get) => {
         const batch = writeBatch(getDb());
         batch.update(ref('orders', orderId), status === 'served' ? { status, updatedAt: now, servedAt: now } : { status, updatedAt: now });
         if (status === 'ready' && order.source === 'room') {
-          const id = newId('notifications');
+          const id = newNotificationId();
           batch.set(ref('notifications', id), {
             id, title: `Buyurtma tayyor: ${order.roomNumber}`, titleRu: `Заказ готов: ${order.roomNumber}`,
             message: `${order.orderNumber} — ${order.roomNumber} xonasiga olib borish mumkin`, messageRu: `${order.orderNumber} — можно нести в ${order.roomNumber}`,
@@ -861,14 +926,14 @@ export const useStore = create<AppState>()((set, get) => {
     },
 
     // ---- To'lovlar ----
-    paySession: async ({ sessionId, parts, discount }) => {
+    paySession: async ({ sessionId, parts, discount, at: quotedAt }) => {
       const actor = requireRole('bar', 'admin');
       if (!actor) return forbidden();
       const clean = parts.map(part => ({ method: part.method, amount: Math.round(part.amount), redemptionId: part.redemptionId })).filter(part => Number.isFinite(part.amount) && part.amount > 0);
       if (!clean.length) return fail('To‘lov summasini kiriting', 'Введите сумму оплаты');
       if (clean.some(part => part.method === 'bonus' && !part.redemptionId)) return fail('Cashback to‘lovi tasdiqlanmagan', 'Оплата кэшбэком не подтверждена');
       const paid = clean.reduce((sum, part) => sum + part.amount, 0);
-      const orderIds = get().orders.filter(o => o.sessionId === sessionId && o.status !== 'cancelled' && o.status !== 'served').map(o => o.id);
+      const orderIds = get().orders.filter(o => o.sessionId === sessionId && o.status !== 'cancelled').map(o => o.id);
 
       return run(async tx => {
         const sessionRef = ref('sessions', sessionId);
@@ -878,9 +943,12 @@ export const useStore = create<AppState>()((set, get) => {
         if (!sessionSnap.exists() || sessionSnap.data().status !== 'active') throw new DomainError(msg('Sessiya ochiq emas (boshqa kassir to‘lagan bo‘lishi mumkin)', 'Сессия не активна (возможно, уже оплачена)'));
         const session = asDoc<RoomSession>(sessionSnap);
         const settings: Settings = { ...DEFAULT_SETTINGS, ...(settingsSnap.exists() ? (settingsSnap.data() as Partial<Settings>) : {}) };
-        const at = nowMs();
-        const createdAt = new Date(at).toISOString();
-        const bill = calculateCombinedBill(session, [], [], settings, { discount: discount ?? session.discount, at });
+        const nowTs = nowMs();
+        const createdAt = new Date(nowTs).toISOString();
+        // Hisob ko'rsatilgan vaqt (5 daqiqadan eski bo'lmasa) — kassir ko'rgan summa bilan to'lov mos tushadi; kelajakka surilmaydi
+        const billAt = quotedAt && Number.isFinite(quotedAt) ? Math.min(nowTs, Math.max(quotedAt, nowTs - 5 * 60 * 1000)) : nowTs;
+        const sessionOrders = orderSnaps.filter(snap => snap.exists() && snap.data()?.status !== 'cancelled').map(snap => asDoc<Order>(snap));
+        const bill = calculateCombinedBill(session, sessionOrders, [], settings, { discount: discount ?? session.discount, at: billAt });
         if (paid > bill.remaining) throw new DomainError(msg(`To‘lov qoldiqdan oshmasligi kerak (${formatCurrency(bill.remaining)})`, `Оплата не должна превышать остаток (${formatCurrency(bill.remaining)})`));
 
         const seq = ((counterSnap.exists() ? (counterSnap.data().receipt as number) : 0) || 0) + 1;
@@ -909,9 +977,10 @@ export const useStore = create<AppState>()((set, get) => {
         const completed = paid >= bill.remaining;
         const newPaid = (session.paidTotal ?? 0) + paid;
         if (completed) {
-          const closed: RoomSession = { ...session, discount: bill.discount, status: 'paid', endTime: createdAt, paidTotal: newPaid };
-          const finalBill = snapshotBill(calculateCombinedBill(closed, [], [], settings, { discount: bill.discount }));
-          tx.update(sessionRef, { paidTotal: newPaid, discount: bill.discount, status: 'paid', endTime: createdAt, finalBill });
+          const endTime = new Date(billAt).toISOString();
+          const closed: RoomSession = { ...session, discount: bill.discount, status: 'paid', endTime, paidTotal: newPaid };
+          const finalBill = snapshotBill(calculateCombinedBill(closed, sessionOrders, [], settings, { discount: bill.discount }));
+          tx.update(sessionRef, { paidTotal: newPaid, discount: bill.discount, status: 'paid', endTime, finalBill });
           tx.update(ref('rooms', session.roomId), { status: settings.cleaningDuration > 0 ? 'cleaning' : 'available', currentSessionId: null });
           orderSnaps.forEach(snap => {
             const status = snap.exists() ? snap.data()?.status : null;
@@ -929,6 +998,7 @@ export const useStore = create<AppState>()((set, get) => {
       const actor = requireRole('bar', 'admin');
       if (!actor) return forbidden();
       const need = sanitizeItems(items);
+      const promoIds = promoRequested(items);
       const customItems = (custom ?? []).map(cleanCustomItem);
       if (customItems.some(c => c === null)) return fail('Menyudan tashqari pozitsiyada nom yoki narx noto‘g‘ri', 'В позиции вне меню неверно указаны название или цена');
       const cleanCustom = customItems.filter((c): c is NonNullable<typeof c> => c !== null);
@@ -950,7 +1020,10 @@ export const useStore = create<AppState>()((set, get) => {
           if (isTracked(product) && product.currentStock < quantity) {
             throw new DomainError(msg(`"${product.name}" yetarli emas (qoldiq: ${product.currentStock} ${product.unit})`, `"${product.nameRu}" недостаточно (остаток: ${product.currentStock} ${product.unit})`));
           }
-          orderItems.push({ id: generateId(), productId, productName: product.name, productNameRu: product.nameRu, quantity, unitPrice: product.salePrice, totalPrice: quantity * product.salePrice, ...oldPriceField(product) });
+          // Aksiya: kassir qator oldidagi "Aksiya" ni bosgan bo'lsa — aksiya narxida; chekda asl narx (oldUnitPrice) asosiy bo'lib qoladi
+          const promo = promoIds.has(productId) ? validPromo(product) : 0;
+          const unitPrice = promo || product.salePrice;
+          orderItems.push({ id: generateId(), productId, productName: product.name, productNameRu: product.nameRu, quantity, unitPrice, totalPrice: quantity * unitPrice, ...(promo ? { oldUnitPrice: product.salePrice } : {}) });
         }
         // Ombor harakati faqat haqiqiy mahsulotlar uchun; menyudan tashqari pozitsiyalar qoldiqqa tegmaydi
         const stockItems = [...orderItems];
@@ -1073,7 +1146,7 @@ export const useStore = create<AppState>()((set, get) => {
     },
     addNotification: (notif) => {
       if (!get().currentUser) return;
-      const id = newId('notifications');
+      const id = newNotificationId();
       write(setDoc(ref('notifications', id), { ...notif, id, createdAt: nowIso(), readBy: [] }));
     },
 
@@ -1091,6 +1164,8 @@ export const useStore = create<AppState>()((set, get) => {
         patch.serviceRate = Number.isFinite(rate) ? Math.max(0, Math.min(50, Math.round(rate * 100) / 100)) : 0;
       }
       if (patch.serviceBase !== undefined && !['all', 'items'].includes(patch.serviceBase)) patch.serviceBase = 'all';
+      if (patch.openStepMinutes !== undefined) patch.openStepMinutes = normalizeStep(patch.openStepMinutes);
+      if (patch.openMinMinutes !== undefined) patch.openMinMinutes = Math.max(0, Math.min(600, Math.floor(Number(patch.openMinMinutes) || 0)));
       try { await setDoc(ref('settings', 'main'), patch, { merge: true }); } catch (error) { get().addToast({ type: 'error', title: explain(error), message: '' }); }
     },
 

@@ -14,6 +14,7 @@ import { SessionClock } from '@/components/shared/SessionClock';
 import { MoneyInput } from '@/components/ui/MoneyInput';
 import { CashbackApplied, CashbackRedeem } from '@/components/shared/CashbackRedeem';
 import { CustomItemDialog, CustomItemValue } from '@/components/shared/CustomItemDialog';
+import { usePromoControls } from '@/components/shared/usePromoControls';
 import { confirmCashback, redeemCashback, refundCashback } from '@/lib/loyalty/api';
 import { ReceiptModal } from '@/components/receipt/ReceiptModal';
 import { paymentMethodLabel } from '@/lib/labels';
@@ -76,6 +77,7 @@ export function PaymentPanel({ fixedSessionId, onPaid }: PaymentPanelProps) {
   }, [session?.id]);
 
   const bill = session ? calculateCombinedBill(session, orders, payments, settings, { discount, at: now }) : null;
+  const promoControls = usePromoControls(session?.id, bill);
   const remaining = bill?.remaining ?? 0;
   const bonusAmount = bonus ? Math.min(bonus.amount, remaining) : 0;
   const dueAfterBonus = Math.max(0, remaining - bonusAmount);
@@ -126,6 +128,7 @@ export function PaymentPanel({ fixedSessionId, onPaid }: PaymentPanelProps) {
     const result = await paySession({
       sessionId: session.id,
       discount,
+      at: now,
       parts: [
         { method: 'cash', amount: cashApplied },
         { method: 'card', amount: amounts.card },
@@ -212,7 +215,7 @@ export function PaymentPanel({ fixedSessionId, onPaid }: PaymentPanelProps) {
                 </div>
               </div>
               <SessionClock session={session} size="sm" />
-              <BillSummary bill={bill} />
+              <BillSummary bill={bill} promo={promoControls} />
               <button type="button" onClick={() => setCustomOpen(true)} disabled={paying} className="btn-secondary flex min-h-12 w-full items-center justify-center gap-2.5 text-sm">
                 <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-gold-500/20 text-xl font-black leading-none text-gold-400">=</span>
                 {t('Menyudan tashqari qo‘shish (jarima va h.k.)', 'Добавить вне меню (штраф и т.п.)')}
@@ -225,7 +228,7 @@ export function PaymentPanel({ fixedSessionId, onPaid }: PaymentPanelProps) {
                 <div className="flex gap-2">
                   <MoneyInput value={discount} onChange={setDiscount} placeholder="0" />
                   {[5, 10].map(percent => (
-                    <button key={percent} type="button" onClick={() => setDiscount(Math.round(((bill.subtotal * percent) / 100) / 1000) * 1000)} className="btn-secondary shrink-0 px-3 text-sm">{percent}%</button>
+                    <button key={percent} type="button" onClick={() => setDiscount(Math.round((((bill.subtotal - bill.promoDiscount) * percent) / 100) / 1000) * 1000)} className="btn-secondary shrink-0 px-3 text-sm">{percent}%</button>
                   ))}
                   <button type="button" onClick={() => setDiscount(0)} className="btn-ghost shrink-0 px-3 text-sm">0</button>
                 </div>

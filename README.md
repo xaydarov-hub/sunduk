@@ -26,11 +26,15 @@ Bar va VIP karaoke xonalarini boshqarish tizimi: **7 ta xona**, vaqt bo'yicha hi
 - Jami = xona + taomlar − chegirma. To'langan hisob yopilganda muzlatiladi.
 - Ombor buyurtma qo'shilganda kamayadi; admin bekor qilsa qaytariladi.
 
-## Narxlar, "=" tugmasi va xizmat haqi
+## Xona, zakaz va chek — hamma rol uchun bir xil ekran
 
-- **Mahsulot narxlari** (Admin → Mahsulotlar): *kelish narxi* (tannarx), *eski narx* (aksiyasiz, ixtiyoriy) va *yangi narx* — mijoz haqiqatda to'laydigan narx. Eski narx yangisidan katta bo'lsa, menyuda va chekda o'chirib ko'rsatiladi; chekda "Aksiyasiz hisoblaganda / Aksiya bilan / Siz tejadingiz" qatorlari chiqadi. Eski narx buyurtma paytida nusxalanadi — keyin o'zgarsa ham eski cheklar buzilmaydi.
-- **"=" tugmasi** (kassir va admin): menyuda yo'q narsani (jarima, buzilgan buyum va h.k.) nomi va narxi bilan hisobga qo'shadi — xona hisobida (To'lovlar) yoki bar savdosi savatida. Ofitsiant qo'sha olmaydi. Ombor qoldig'iga tegmaydi, faoliyat jurnaliga yoziladi, admin bekor qila oladi.
-- **Xizmat haqi** (Admin → Sozlamalar): foiz (0 — o'chirilgan). Xona hisobiga qo'shiladi, chekda alohida qator bo'lib chiqadi; chegirmadan keyingi summadan (yoki faqat taom/ichimlikdan) hisoblanadi. Bar savdosiga (xonasiz) qo'llanmaydi. Hisobotlarda alohida "Xizmat haqi" qatori bor. Hisob yopilganda foiz va summa muzlatiladi.
+- **Xonalar taxtasi** (ofitsiant: *Xonalar*, kassir: *Xonalar*, admin: *Zal: zakaz va chek*): bo'sh xonani bosing — ochiladi; band xonani bosing — zakaz berish, hisob va chek.
+- **Xonani ochish:** *Ochiq vaqt* (standart) — xona yoqiladi, vaqt yuradi va narx o'tirgan vaqtga qarab o'sib boradi; yoki *Aniq soatga*. Yaxlitlash qadami va minimal vaqt: Admin → Sozlamalar → "Ochiq vaqtli xona".
+- **Zakaz berish:** ofitsiant, kassir va admin hammasi bera oladi. Ofitsiant zakazi barga tushadi; kassir/admin zakazi darhol "yetkazilgan" bo'ladi. Bekor qilish — faqat admin.
+- **Chek:** hamma rol "Hisobni chiqarish (chek)" tugmasi bilan hisobni chop eta oladi. To'lovni kassir va admin shu ekranning o'zida qabul qiladi.
+- **Aksiya (doimiy emas):** mahsulotda *asl narx* va ixtiyoriy *aksiya narxi*, xonada *asl* va *aksiya* soatlik narx (Admin → Mahsulotlar / Xonalar → Narxlar). Kassir/admin chek chiqarishda qator oldidagi **"Aksiya"** tugmasini bossa (xona ijarasi, har bir ichimlik/taom yoki "Hammasiga aksiya") — shu qator aksiya narxida hisoblanadi. Chekda ASL narx turadi, aksiya esa alohida qator ("Aksiya −X") bo'ladi; pastda "Siz tejadingiz!". Ofitsiant aksiya bosa olmaydi. Bar savdosida ham savat qatori oldida "Aksiya" tugmasi bor.
+- **"=" tugmasi** (kassir va admin): menyuda yo'q narsani (jarima, buzilgan buyum va h.k.) nomi va narxi bilan hisobga qo'shadi. Ombor qoldig'iga tegmaydi, faoliyat jurnaliga yoziladi.
+- **Xizmat haqi** (Admin → Sozlamalar): foiz (0 — o'chirilgan). Xona hisobiga qo'shiladi, chekda alohida qator; aksiya va chegirmadan keyingi summadan (yoki faqat taom/ichimlikdan) hisoblanadi. Bar savdosiga qo'llanmaydi. Hisob yopilganda aksiya, foiz va summa muzlatiladi; hisobotlarda alohida qatorlar bor.
 - Sinov: `npx tsx scripts/bill-test.ts` (hisob-kitob, emulatorsiz); `npx tsx scripts/rules-test.ts` (qoidalar, emulator bilan).
 
 ## Chek va shot
