@@ -15,7 +15,7 @@ const text = {
     roomSection: 'XONA IJARASI', start: 'Boshlandi', end: 'Tugadi', now: 'Hozir',
     hours: 'soat', min: 'daq', perHour: 'soat', extra: 'Qo‘shimcha vaqt', items: 'BUYURTMALAR', sat: 'O‘tirilgan vaqt',
     subtotal: 'Oraliq jami', discount: 'Chegirma', total: 'JAMI', vat: 'shu jumladan QQS',
-    service: 'Xizmat haqi', promo: 'Aksiya', promoTotal: 'Aksiya chegirmasi', saved: 'Siz tejadingiz!',
+    service: 'Xizmat haqi', promo: 'Aksiya', was: 'edi', given: 'qilib berildi', promoTotal: 'Aksiya chegirmasi', saved: 'Siz tejadingiz!',
     paid: 'To‘langan', paidNow: 'To‘landi', change: 'Qaytim', remaining: 'Qoldiq', pay: 'To‘lov kassada qabul qilinadi',
     thanks: 'Rahmat!',
   },
@@ -25,7 +25,7 @@ const text = {
     roomSection: 'АРЕНДА КОМНАТЫ', start: 'Начало', end: 'Конец', now: 'Сейчас',
     hours: 'ч.', min: 'мин', perHour: 'час', extra: 'Доп. время', items: 'ЗАКАЗЫ', sat: 'Время в комнате',
     subtotal: 'Промежуточный итог', discount: 'Скидка', total: 'ИТОГО', vat: 'в т.ч. НДС',
-    service: 'Обслуживание', promo: 'Акция', promoTotal: 'Скидка по акции', saved: 'Вы сэкономили!',
+    service: 'Обслуживание', promo: 'Акция', was: 'было', given: 'стало', promoTotal: 'Скидка по акции', saved: 'Вы сэкономили!',
     paid: 'Оплачено', paidNow: 'Оплата', change: 'Сдача', remaining: 'Остаток', pay: 'Оплата принимается на кассе',
     thanks: 'Спасибо!',
   },
@@ -98,7 +98,7 @@ export function ReceiptSheet({ data }: { data: ReceiptData }) {
           )}
           {room.promo && (
             <Row
-              left={<span className="r-small">{t.promo}: {formatNumber(room.promo.hourlyPrice)}/{t.perHour}</span>}
+              left={<span className="r-small">{t.promo}: {formatNumber(room.hourlyPrice)}/{t.perHour} {t.was} → {formatNumber(room.promo.hourlyPrice)}/{t.perHour} {t.given}</span>}
               right={<span className="r-small">−{formatNumber(room.promo.amount)}</span>}
             />
           )}
@@ -115,7 +115,7 @@ export function ReceiptSheet({ data }: { data: ReceiptData }) {
               <Row left={`${line.quantity} × ${formatNumber(line.unitPrice)}`} right={formatNumber(line.total)} bold />
               {line.promo && (
                 <Row
-                  left={<span className="r-small">{t.promo}: {formatNumber(line.promo.unitPrice)} × {line.quantity}</span>}
+                  left={<span className="r-small">{t.promo}: {formatNumber(line.unitPrice)} {t.was} → {formatNumber(line.promo.unitPrice)} {t.given}</span>}
                   right={<span className="r-small">−{formatNumber(line.promo.amount)}</span>}
                 />
               )}

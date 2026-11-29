@@ -135,6 +135,7 @@ service cloud.firestore {
         && (!('promoHourlyPriceSnapshot' in request.resource.data)
             || request.resource.data.promoHourlyPriceSnapshot == get(/databases/$(database)/documents/rooms/$(request.resource.data.roomId)).data.get('promoHourlyPrice', 0))
         && !('roomPromo' in request.resource.data) && !('promoProductIds' in request.resource.data)
+        && !('promoPrices' in request.resource.data) && !('roomPromoHourly' in request.resource.data)
         && !('finalBill' in request.resource.data) && !('cancelledAt' in request.resource.data);
       allow update: if isAdmin()
         // ofitsiant: soatni faqat KO'PAYTIRADI, buyurtma summasini faqat oshiradi
@@ -145,12 +146,17 @@ service cloud.firestore {
         // kassir: to'lov, chegirma, yopish, buyurtma qo'shish (summani faqat oshiradi), soat qo'shish (faqat ko'paytiradi, ≤ 24)
         // va chek chiqarishda "Aksiya" belgilash (xona/mahsulot) — aksiya narxi xonadagi narxga teng bo'lishi shart
         || (isBar() && resource.data.status == 'active'
-            && changedOnly(['paidTotal', 'discount', 'status', 'endTime', 'finalBill', 'itemsTotal', 'bookedHours', 'roomPromo', 'promoProductIds', 'promoHourlyPriceSnapshot'])
+            && changedOnly(['paidTotal', 'discount', 'status', 'endTime', 'finalBill', 'itemsTotal', 'bookedHours', 'roomPromo', 'promoProductIds', 'promoHourlyPriceSnapshot', 'promoPrices', 'roomPromoHourly'])
             && request.resource.data.paidTotal >= resource.data.paidTotal
             && request.resource.data.itemsTotal >= resource.data.itemsTotal
             && request.resource.data.bookedHours >= resource.data.bookedHours && request.resource.data.bookedHours <= 24
             && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['promoHourlyPriceSnapshot'])
                 || request.resource.data.promoHourlyPriceSnapshot == get(/databases/$(database)/documents/rooms/$(resource.data.roomId)).data.get('promoHourlyPrice', 0))
+            // qo'lda kiritilgan xona aksiya narxi: asl soatlik narxdan past bo'lishi shart; mahsulot aksiya narxlari — ko'pi bilan 60 ta
+            && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['roomPromoHourly'])
+                || (request.resource.data.roomPromoHourly is number && request.resource.data.roomPromoHourly > 0 && request.resource.data.roomPromoHourly < resource.data.hourlyPriceSnapshot))
+            && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['promoPrices'])
+                || (request.resource.data.promoPrices is map && request.resource.data.promoPrices.size() <= 60))
             && (request.resource.data.status == 'active'
                 || (request.resource.data.status == 'paid' && request.resource.data.finalBill.total <= request.resource.data.paidTotal)));
       allow delete: if false;

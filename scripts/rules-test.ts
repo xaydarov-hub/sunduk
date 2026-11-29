@@ -155,6 +155,12 @@ async function main() {
   check('soxta aksiya snapshot (1 000) — rad', !(await allowed(() => updateDoc(doc(db, 'sessions', 'S-PROMO'), { promoHourlyPriceSnapshot: 1000 }))));
   check('xonada aksiya narxi bo‘lmasa snapshot qo‘ya olmaydi', !(await allowed(() => updateDoc(doc(db, 'sessions', 'S-ACT'), { roomPromo: true, promoHourlyPriceSnapshot: 50000 }))));
   check('aksiyani o‘chiradi', await allowed(() => updateDoc(doc(db, 'sessions', 'S-PROMO'), { roomPromo: false })));
+  check('qo‘lda kiritilgan xona aksiya narxi (asl narxdan past) — ruxsat', await allowed(() => updateDoc(doc(db, 'sessions', 'S-ACT'), { roomPromo: true, roomPromoHourly: 80000 })));
+  check('qo‘lda xona aksiya narxi asl narxdan yuqori — rad', !(await allowed(() => updateDoc(doc(db, 'sessions', 'S-ACT'), { roomPromoHourly: 120000 }))));
+  check('qo‘lda xona aksiya narxi 0 yoki matn — rad', !(await allowed(() => updateDoc(doc(db, 'sessions', 'S-ACT'), { roomPromoHourly: 0 }))) && !(await allowed(() => updateDoc(doc(db, 'sessions', 'S-ACT'), { roomPromoHourly: 'arzon' }))));
+  check('mahsulot aksiya narxlari (map) — ruxsat', await allowed(() => updateDoc(doc(db, 'sessions', 'S-ACT'), { promoProductIds: ['prod-3'], promoPrices: { 'prod-3': 8000 } })));
+  check('promoPrices map bo‘lmasa — rad', !(await allowed(() => updateDoc(doc(db, 'sessions', 'S-ACT'), { promoPrices: 5 }))));
+  check('xonani ochayotganda aksiya narxlarini oldindan qo‘ya olmaydi', !(await allowed(() => openRoom('K-BAD8', 'R4', { promoPrices: { x: 1 } }))) && !(await allowed(() => openRoom('K-BAD9', 'R4', { roomPromoHourly: 1 }))));
 
   console.log('\n[ofitsiant]');
   await as('waiter');
@@ -164,6 +170,7 @@ async function main() {
   check('darhol “yetkazilgan” zakaz yarata olmaydi', !(await allowed(() => addOrder('WO2', 220000, { status: 'served', waiterId: auth.currentUser!.uid, barStaffId: auth.currentUser!.uid }))));
   check('aksiya belgilay olmaydi (mahsulot)', !(await allowed(() => updateDoc(doc(db, 'sessions', 'S-ACT'), { promoProductIds: ['prod-1'] }))));
   check('aksiya belgilay olmaydi (xona)', !(await allowed(() => updateDoc(doc(db, 'sessions', 'S-PROMO'), { roomPromo: true }))));
+  check('qo‘lda aksiya narxi kirita olmaydi (xona va mahsulot)', !(await allowed(() => updateDoc(doc(db, 'sessions', 'S-ACT'), { roomPromoHourly: 50000 }))) && !(await allowed(() => updateDoc(doc(db, 'sessions', 'S-ACT'), { promoPrices: { 'prod-1': 1 } }))));
   check('soat qo‘sha oladi (faqat ko‘paytiradi)', (await allowed(() => updateDoc(doc(db, 'sessions', 'S-ACT'), { bookedHours: 4 }))) && !(await allowed(() => updateDoc(doc(db, 'sessions', 'S-ACT'), { bookedHours: 1 }))));
   check('zakazlarni o‘qiy oladi', await allowed(() => getDoc(doc(db, 'orders', 'KO1'))));
 

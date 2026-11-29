@@ -85,6 +85,10 @@ export interface RoomSession {
   roomPromo?: boolean;
   /** Kassir "Aksiya" ni bosgan mahsulotlar (productId) — ularning aksiya narxi qo'llanadi. */
   promoProductIds?: string[];
+  /** Kassir to'lov paytida qo'lda kiritgan aksiya narxlari (productId → 1 dona narxi): mahsulotda aksiya narxi belgilanmagan yoki o'zgartirilganda. */
+  promoPrices?: Record<string, number>;
+  /** Kassir qo'lda kiritgan xona aksiya soatlik narxi (xonada aksiya narxi belgilanmagan yoki o'zgartirilganda). */
+  roomPromoHourly?: number;
   /** Kassir/admin bergan chegirma (so'mda). */
   discount?: number;
   /** Bekor qilinmagan buyurtmalar summasi (buyurtma/bekor qilishda tranzaksiya ichida yuritiladi). */

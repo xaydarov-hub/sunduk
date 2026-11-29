@@ -45,7 +45,7 @@ export interface Toast {
   duration?: number;
 }
 
-export interface OrderRequestItem { productId: string; quantity: number; /** Bar savdosi: shu mahsulot aksiya narxida sotilsin. */ promo?: boolean }
+export interface OrderRequestItem { productId: string; quantity: number; /** Bar savdosi: shu mahsulot aksiya narxida sotilsin. */ promo?: boolean; /** Qo'lda kiritilgan aksiya narxi (mahsulotda aksiya narxi belgilanmagan yoki o'zgartirilgan bo'lsa). */ promoPrice?: number }
 export type { CustomItemInput };
 type NewNotification = Omit<Notification, 'id' | 'createdAt' | 'isRead' | 'readBy'>;
 
@@ -118,7 +118,7 @@ interface AppState {
   /** Xona hisobiga menyudan tashqari narsa qo'shish (kassir/admin): nom + narx + soni. */
   addCustomItem: (params: { sessionId: string } & CustomItemInput) => Promise<ActionResult<{ order: Order }>>;
   /** Kassir/admin: chek chiqarishda "Aksiya" tugmasi — xona ijarasi (room) yoki mahsulot (productId) aksiya narxida hisoblansin. */
-  setPromo: (params: { sessionId: string; productIds?: string[]; room?: boolean; on: boolean }) => Promise<ActionResult>;
+  setPromo: (params: { sessionId: string; productIds?: string[]; room?: boolean; on: boolean; /** Qo'lda kiritilgan aksiya narxlari (productId → 1 dona narxi). */ prices?: Record<string, number>; /** Qo'lda kiritilgan xona aksiya soatlik narxi. */ roomPrice?: number }) => Promise<ActionResult>;
 
   // Mahsulotlar
   addProduct: (product: Omit<Product, 'id'>) => void;
@@ -411,7 +411,7 @@ const sanitizeItems = (items: OrderRequestItem[]): Map<string, number> => {
   return need;
 };
 /** Bar savdosida aksiya narxida sotilishi so'ralgan mahsulotlar. */
-const promoRequested = (items: OrderRequestItem[]): Set<string> => new Set(items.filter(i => i.promo).map(i => i.productId));
+const promoRequested = (items: OrderRequestItem[]): Map<string, number> => new Map(items.filter(i => i.promo).map(i => [i.productId, Math.round(Number(i.promoPrice) || 0)] as [string, number]));
 
 // ----------------------------------------------------------------
 // Store
@@ -665,10 +665,17 @@ export const useStore = create<AppState>()((set, get) => {
         return {};
       });
     },
-    setPromo: async ({ sessionId, productIds = [], room, on }) => {
+    setPromo: async ({ sessionId, productIds = [], room, on, prices, roomPrice }) => {
       const actor = requireRole('bar', 'admin');
       if (!actor) return forbidden();
       if (!productIds.length && room === undefined) return fail('Nima uchun aksiya?', 'Для чего акция?');
+      // Qo'lda kiritilgan aksiya narxlari: butun so'm, 1 dan 100 000 000 gacha
+      const manual: Record<string, number> = {};
+      for (const [productId, value] of Object.entries(prices ?? {})) {
+        const price = Math.round(Number(value));
+        if (!productId || !Number.isFinite(price) || price <= 0 || price > 100_000_000) return fail('Aksiya narxi noto‘g‘ri', 'Неверная акционная цена');
+        manual[productId] = price;
+      }
       return run(async tx => {
         const sessionRef = ref('sessions', sessionId);
         const snap = await tx.get(sessionRef);
@@ -677,12 +684,17 @@ export const useStore = create<AppState>()((set, get) => {
         const patch: Record<string, unknown> = {};
         const notes: string[] = [];
         if (room !== undefined) {
-          let promoRate = session.promoHourlyPriceSnapshot ?? 0;
-          if (on && !(promoRate > 0)) {
-            // Xona ochilganda aksiya narxi yo'q edi — xonaning hozirgi aksiya narxini olamiz
+          let promoRate = session.roomPromoHourly ?? session.promoHourlyPriceSnapshot ?? 0;
+          if (on && roomPrice !== undefined) {
+            const value = Math.round(Number(roomPrice));
+            if (!(value > 0 && value < session.hourlyPriceSnapshot)) throw new DomainError(msg(`Aksiya narxi asl narxdan (${formatCurrency(session.hourlyPriceSnapshot)}) kichik bo‘lishi kerak`, `Акционная цена должна быть ниже обычной (${formatCurrency(session.hourlyPriceSnapshot)})`));
+            patch.roomPromoHourly = value;
+            promoRate = value;
+          } else if (on && !(promoRate > 0)) {
+            // Narx ko'rsatilmagan va ochilganda ham yo'q edi — xonaning hozirgi aksiya narxini olamiz
             const roomSnap = await tx.get(ref('rooms', session.roomId));
             const current = roomSnap.exists() ? (asDoc<Room>(roomSnap).promoHourlyPrice ?? 0) : 0;
-            if (!(current > 0 && current < session.hourlyPriceSnapshot)) throw new DomainError(msg('Bu xona uchun aksiya narxi belgilanmagan (Admin → Xonalar → Narxlar)', 'Для этой комнаты не задана акционная цена (Админ → Комнаты → Тарифы)'));
+            if (!(current > 0 && current < session.hourlyPriceSnapshot)) throw new DomainError(msg('Xona uchun aksiya narxini kiriting', 'Укажите акционную цену для комнаты'));
             promoRate = current;
             patch.promoHourlyPriceSnapshot = current;
           }
@@ -693,7 +705,12 @@ export const useStore = create<AppState>()((set, get) => {
           const set = new Set(session.promoProductIds ?? []);
           productIds.forEach(id => (on ? set.add(id) : set.delete(id)));
           patch.promoProductIds = Array.from(set);
-          notes.push(`${productIds.length} ta mahsulot`);
+          if (on && Object.keys(manual).length) {
+            const merged = { ...(session.promoPrices ?? {}), ...manual };
+            if (Object.keys(merged).length > 60) throw new DomainError(msg('Aksiya narxlari ko‘pi bilan 60 ta', 'Акционных цен не больше 60'));
+            patch.promoPrices = merged;
+          }
+          notes.push(`${productIds.length} ta mahsulot${on && Object.keys(manual).length ? ` (narxi qo‘lda: ${Object.values(manual).map(v => formatCurrency(v)).join(', ')})` : ''}`);
         }
         tx.update(sessionRef, patch);
         txLog(tx, actor, on ? 'promo_on' : 'promo_off', `${session.roomNumber}: aksiya ${on ? 'yoqildi' : 'o‘chirildi'} — ${notes.join(', ')}`, 'session', sessionId);
@@ -1021,7 +1038,8 @@ export const useStore = create<AppState>()((set, get) => {
             throw new DomainError(msg(`"${product.name}" yetarli emas (qoldiq: ${product.currentStock} ${product.unit})`, `"${product.nameRu}" недостаточно (остаток: ${product.currentStock} ${product.unit})`));
           }
           // Aksiya: kassir qator oldidagi "Aksiya" ni bosgan bo'lsa — aksiya narxida; chekda asl narx (oldUnitPrice) asosiy bo'lib qoladi
-          const promo = promoIds.has(productId) ? validPromo(product) : 0;
+          const manual = promoIds.get(productId) ?? 0;
+          const promo = promoIds.has(productId) ? (manual > 0 && manual < product.salePrice ? manual : validPromo(product)) : 0;
           const unitPrice = promo || product.salePrice;
           orderItems.push({ id: generateId(), productId, productName: product.name, productNameRu: product.nameRu, quantity, unitPrice, totalPrice: quantity * unitPrice, ...(promo ? { oldUnitPrice: product.salePrice } : {}) });
         }

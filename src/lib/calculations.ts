@@ -69,7 +69,7 @@ export const normalizeStep = (value: unknown): number => {
  * Aksiya (roomPromo) yoqilgan bo'lsa chegirma sifatida alohida qaytariladi; roomAmount doim ASL narxda.
  */
 export function calculateRoomCharge(
-  session: Pick<RoomSession, 'startTime' | 'endTime' | 'bookedHours' | 'hourlyPriceSnapshot'> & Partial<Pick<RoomSession, 'openEnded' | 'promoHourlyPriceSnapshot' | 'roomPromo'>>,
+  session: Pick<RoomSession, 'startTime' | 'endTime' | 'bookedHours' | 'hourlyPriceSnapshot'> & Partial<Pick<RoomSession, 'openEnded' | 'promoHourlyPriceSnapshot' | 'roomPromo' | 'roomPromoHourly'>>,
   billing: BillingSettings = DEFAULT_BILLING,
   at: number | string = nowMs(),
 ): RoomCharge {
@@ -77,7 +77,9 @@ export function calculateRoomCharge(
   const endMs = session.endTime ? new Date(session.endTime).getTime() : toMs(at);
   const elapsedSeconds = Math.max(0, Math.floor((endMs - startMs) / 1000));
   const rate = session.hourlyPriceSnapshot;
-  const promoRate = session.promoHourlyPriceSnapshot && session.promoHourlyPriceSnapshot > 0 && session.promoHourlyPriceSnapshot < rate ? session.promoHourlyPriceSnapshot : 0;
+  // Kassir qo'lda kiritgan aksiya narxi (roomPromoHourly) xonadagi belgilangan aksiya narxidan ustun
+  const promoCandidate = session.roomPromoHourly && session.roomPromoHourly > 0 ? session.roomPromoHourly : session.promoHourlyPriceSnapshot;
+  const promoRate = promoCandidate && promoCandidate > 0 && promoCandidate < rate ? promoCandidate : 0;
   const promoOn = !!session.roomPromo && promoRate > 0;
 
   if (session.openEnded) {
@@ -138,15 +140,18 @@ export function totalSavings(lines: Array<Pick<BillLine, 'promoDiscount'>>): num
 /**
  * Sessiyadagi bekor qilinmagan buyurtmalar pozitsiyalari (bir xil mahsulot va narx yig'iladi).
  * Narx — buyurtma paytidagi ASL narx. Aksiya faqat kassir shu mahsulot uchun "Aksiya" ni bossa (promoProductIds)
- * va pozitsiyada aksiya narxi (promoUnitPrice) bo'lsa qo'llanadi.
+ * qo'llanadi. Aksiya narxi: kassir qo'lda kiritgan (promoPrices) yoki pozitsiyadagi (promoUnitPrice).
  */
-export function sessionBillLines(sessionId: string, orders: Order[], promoProductIds: string[] = []): BillLine[] {
+export function sessionBillLines(sessionId: string, orders: Order[], promoProductIds: string[] = [], promoPrices: Record<string, number> = {}): BillLine[] {
   const map = new Map<string, BillLine>();
   for (const order of orders) {
     if (order.sessionId !== sessionId || order.status === 'cancelled' || order.cancelledAt) continue;
     for (const item of order.items) {
       if (item.voided) continue;
-      const promoPrice = item.promoUnitPrice && item.promoUnitPrice > 0 && item.promoUnitPrice < item.unitPrice ? item.promoUnitPrice : undefined;
+      // Kassir qo'lda kiritgan aksiya narxi (promoPrices) mahsulotdagi belgilangan aksiya narxidan ustun
+      const manual = promoPrices[item.productId];
+      const candidate = manual && manual > 0 ? manual : item.promoUnitPrice;
+      const promoPrice = candidate && candidate > 0 && candidate < item.unitPrice ? candidate : undefined;
       const applied = !!promoPrice && promoProductIds.includes(item.productId);
       const key = `${item.productId}@${item.unitPrice}@${promoPrice ?? 0}`;
       const discount = applied && promoPrice ? (item.unitPrice - promoPrice) * item.quantity : 0;
@@ -205,7 +210,7 @@ export function calculateCombinedBill(
   options: BillOptions = {},
 ): CombinedBill {
   const charge = calculateRoomCharge(session, billing, options.at ?? nowMs());
-  const lines = sessionBillLines(session.id, orders, session.promoProductIds ?? []);
+  const lines = sessionBillLines(session.id, orders, session.promoProductIds ?? [], session.promoPrices ?? {});
   // Jami to'lov va taomlar summasi sessiya hujjatida tranzaksiya bilan yuritiladi (eng ishonchli manba)
   const totalPaid = session.paidTotal ?? payments
     .filter(payment => payment.sessionId === session.id && payment.status !== 'cancelled')

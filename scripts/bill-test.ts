@@ -102,6 +102,25 @@ eq('aksiya narxi har xil bo‘lsa — alohida qatorlar', lines2.map(l => [l.prom
 eq('bekor qilingan pozitsiya hisobga kirmaydi', sessionBillLines('S1', [order([item('1', 'fanta', 2, 25000, { promoUnitPrice: 20000, voided: true })])]).length, 0);
 eq('eski (doimiy aksiya modelidagi) oldUnitPrice e’tiborsiz: 25 000 narxda', sessionBillLines('S1', [order([item('1', 'fanta', 1, 25000, { oldUnitPrice: 30000 })])]).map(l => [l.unitPrice, l.promoApplied]), [[25000, false]]);
 
+console.log('\n[qo‘lda kiritilgan aksiya narxi (aksiya narxi oldindan belgilanmagan bo‘lsa ham)]');
+b = calculateCombinedBill(session({ itemsTotal: 85000, promoProductIds: ['cola'], promoPrices: { cola: 8000 } }), orders, [], billing(), { at: at(30) });
+eq('Cola (aksiya narxi yo‘q): kassir 8 000 kiritdi → 10 000 edi, 8 000 qilib berildi, chegirma 2 000', [b.itemsPromoDiscount, b.total], [2000, 283000]);
+eq('qator: asl 10 000, aksiya 8 000, yoqilgan', b.lines.filter(l => l.productId === 'cola').map(l => [l.unitPrice, l.promoUnitPrice, l.promoApplied, l.promoDiscount]), [[10000, 8000, true, 2000]]);
+b = calculateCombinedBill(session({ itemsTotal: 85000, promoPrices: { cola: 8000 } }), orders, [], billing(), { at: at(30) });
+eq('narx kiritilgan, lekin aksiya yoqilmagan — chegirma yo‘q (tugma uchun narx saqlanadi)', [b.promoDiscount, b.lines.find(l => l.productId === 'cola')!.promoUnitPrice, b.lines.find(l => l.productId === 'cola')!.promoApplied], [0, 8000, false]);
+b = calculateCombinedBill(session({ itemsTotal: 85000, promoProductIds: ['fanta'], promoPrices: { fanta: 18000 } }), orders, [], billing(), { at: at(30) });
+eq('qo‘lda narx mahsulotdagi aksiya narxidan (20 000) ustun: 3 × (25 000 − 18 000) = 21 000', [b.itemsPromoDiscount, b.total], [21000, 264000]);
+b = calculateCombinedBill(session({ itemsTotal: 85000, promoProductIds: ['cola'], promoPrices: { cola: 10000 } }), orders, [], billing(), { at: at(30) });
+eq('qo‘lda narx asl narxga teng yoki katta bo‘lsa — e’tiborsiz', b.promoDiscount, 0);
+c = calculateRoomCharge(open({ roomPromo: true, roomPromoHourly: 90000 }), billing(), at(90));
+eq('xona: aksiya narxi oldindan yo‘q, kassir 90 000 kiritdi → 225 000 dan 135 000 → chegirma 90 000', [c.roomAmount, c.roomPromoDiscount, c.promoHourlyPrice], [225000, 90000, 90000]);
+c = calculateRoomCharge(open({ roomPromo: true, promoHourlyPriceSnapshot: 120000, roomPromoHourly: 100000 }), billing(), at(90));
+eq('qo‘lda xona narxi (100 000) xonadagi aksiya narxidan (120 000) ustun → chegirma 75 000', c.roomPromoDiscount, 75000);
+c = calculateRoomCharge(open({ roomPromo: true, roomPromoHourly: 150000 }), billing(), at(90));
+eq('xona aksiya narxi asl narxga teng — e’tiborsiz', c.roomPromoDiscount, 0);
+c = calculateRoomCharge(session({ hourlyPriceSnapshot: 100000, roomPromo: true, roomPromoHourly: 70000 }), billing(), at(30));
+eq('soatlik xona: 2 soat × (100 000 − 70 000) = 60 000', c.roomPromoDiscount, 60000);
+
 console.log('\n[xizmat haqi]');
 b = calculateCombinedBill(session(), [], [], billing({ serviceRate: 10 }), { at: at(30) });
 eq('xona 200 000 + taom 100 000, 10% → 30 000, jami 330 000', [b.subtotal, b.service, b.total], [300000, 30000, 330000]);
